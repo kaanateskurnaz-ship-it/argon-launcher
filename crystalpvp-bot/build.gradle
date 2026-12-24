@@ -19,6 +19,21 @@ fabricApi {
 	}
 }
 
+// test.sh sunucuyu bu dosyadaki komutla doğrudan açar: daha hızlı ve aynı anda birkaç koşu yapılabilir.
+tasks.register('testLaunch') {
+	dependsOn 'classes', 'gametestClasses', 'configureLaunch'
+	def out = layout.buildDirectory.file('test-launch.args')
+	outputs.file out
+	outputs.upToDateWhen { false }
+	doLast {
+		def run = tasks.named('runGameTest', JavaExec).get()
+		def lines = run.allJvmArgs.findAll { !it.startsWith('@') && !it.startsWith('-Dfabric-api.gametest.report') }
+		lines += ['-cp', run.classpath.asPath, run.mainClass.get()]
+		lines += run.args
+		out.get().asFile.text = lines.collect { '"' + it.replace('\\', '\\\\').replace('"', '\\"') + '"' }.join('\n') + '\n'
+	}
+}
+
 dependencies {
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
 	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
