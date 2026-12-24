@@ -38,6 +38,7 @@ public final class FightTests {
 	static String report(String title, BotPlayer bot) {
 		var b = bot.brain();
 		return title + " [crystal koyma=" + b.crystalsPlaced + " patlatma=" + b.crystalsBroken + " anchor=" + b.anchorsBlown
-			+ " kılıç=" + b.meleeHits + " elma=" + b.applesEaten + " can=" + bot.getHealth() + "]";
+			+ " kılıç=" + b.meleeHits + " elma=" + b.applesEaten + " can=" + bot.getHealth()
+			+ String.format(java.util.Locale.ROOT, " düşünme=%.2f ms]", b.averageMillis());
 	}
 }

@@ -22,21 +22,22 @@ Liste, `src/` altındaki temel kod (24 Aralık 2026 hâli) okunarak yazıldı. K
 | Anchor | Glowstone ile tık 4'e kadar doldurur; glowstone'u blok olarak koymak için başka bir yüzeye tıklanmalı | `RespawnAnchorBlock` |
 | Totem | Önce ana el, sonra offhand; geriye can 1 + 8 emilim kalır | `LivingEntity`, `DeathProtection` |
 | Kalkan | 5 tick sonra devreye girer, ön 180°'yi korur, crystal ve anchor hasarını tamamen keser; balta vuruşu şarjsız da 100 tick kapatır | `Items`, `BlocksAttacks` |
-| Zırh yıpranması | Patlama başına her parçadan ham hasar/4; XP şişesi 3–11 XP verir, Mending XP başına 2 dayanıklılık onarır | `LivingEntity`, `mending.json` |
+| Zırh yıpranması | Patlama başına her parçadan ham hasar/4; Unbreaking III bunun ortalama %30'unu siler | `LivingEntity`, `unbreaking.json` |
+| Zırh tamiri | XP şişesi 3–11 XP verir, Mending XP başına 2 dayanıklılık onarır; oyuncu 2 tick'te en çok 1 XP küresi toplar | `ExperienceOrb`, `mending.json` |
 
 ## Test kuralları
 
-- **Kukla:** `Arena.dummy`; duran, saldırmayan bot. Yeni totemini seviyesine göre takar (usta ~2, zor 7–9, orta 14–18 tick).
-- **Maç:** `Arena.duel`; başka seviye yazılmadıysa iki usta bot, taş zemin, sunucu zorluğu Normal; biri ölünce ya da 2400 tick'te biter.
+- **Kukla:** `Arena.dummy`; duran, saldırmayan usta bot. Yeni totemini seviyesine göre takar (usta 2, zor 7–9, orta 14–18 tick); testte başka seviye yazıyorsa `settings().skill` değiştirilir.
+- **Maç:** `./test.sh lab usta usta stone` düellosu (6'şar totem, en çok 3600 tick, zorluk Normal). Bir koşu 8 maçtır; "24 maç" = 3 koşu.
 - Her teknik ayrı bir anahtarla kapatılabilsin. "Kapalıya göre" diyen testler aynı kurulumla açık ve kapalı koşulur.
 - Her fikirden sonra `Brain.tick` ortalama süresi ölçülsün; önerdiğim sınır bot başına 2 ms.
 
 ## 1. Koşarak hit-crystal
 Durum: bekliyor
 
-- **Ne:** Bugün vuruşta koşuya bakılmıyor; yan yürürken atılan vuruş hedefi az kaldırıyor. Kılıç şarjı dolunca bot en az 1 tick hedefe doğru koşar ve yalnız koşarken vurur; sonra uçuş yolunun 1–2 blok yanına obsidyen ve crystal koyup 3–8. tick'te, hedef havadayken patlatır. Bu, crystal'in net hasarını ~3,5'ten ~12'ye çıkarır (hesap, doğrulanmalı); zor ve usta her vuruşta, orta %60 yapar.
+- **Ne:** Bugün vuruşta koşuya bakılmıyor, bu yüzden vuruş hedefi az kaldırıyor. Bot kılıcı şarj olana dek elinde tutar (11 tick), en az 1 tick hedefe doğru koşarken vurur, uçuş yolunun 1–2 blok yanına obsidyen ve crystal koyup vuruştan sonraki 3–9. tick'te, hedef havadayken patlatır. Crystal'in net hasarı ~3,5'ten ~12'ye çıkar; usta ve zor yapar, orta ve kolayın tık aralığı bu pencereye yetmediği için onlar yalnız koşarak vurur (hesap, doğrulanmalı).
 - **Neden:** Oyuncu, crystal PvP'nin temel kombosuna karşı savunmayı ve aynı zamanlamayı öğrenir.
-- **Kabul testi:** Usta 20 denemenin en az 14'ünde kuklayı vuruştan sonraki 3–8. tick'te ve görünürlük ≥ 0,8 iken patlatır. 20 maçta kılıç vuruşlarının en az %90'ı koşarak atılır.
+- **Kabul testi:** Crystal, kuklaya vuruştan sonraki 3–9. tick'te ve görünürlük ≥ 0,8 iken patlar: 20 denemede usta en az 14, zor en az 10 kez. 24 maçta kılıç vuruşlarının en az %90'ı koşarak atılır.
 
 ## 2. D-tap: ikinci crystal'i patlama anına göre koy
 Durum: bekliyor
@@ -48,7 +49,7 @@ Durum: bekliyor
 ## 3. Çift el totem
 Durum: bekliyor
 
-- **Ne:** Bugün pop'tan sonra yalnız offhand yenileniyor (zor 7–9, orta 14–18 tick) ve bot o arada korunmasız. Offhand boşalınca ya da beklenen hasar (`dangerLoss`) etkili canını aşınca bot hotbar'daki totemi ana eline alır, tehlike geçince silahına döner. Geçiş: usta 1, zor 3, orta 6 tick; kolay yapmaz.
+- **Ne:** Bugün pop'tan sonra yalnız offhand yenileniyor (zor 7–9, orta 14–18 tick) ve bot o arada korunmasız. Offhand boşalınca ya da beklenen hasar (`dangerLoss`) etkili canını aşınca bot hotbar'daki totemi ana eline alır, tehlike geçince silahına döner; harcanan hotbar totemini envanterden yeniler. Geçiş: usta 1, zor 3, orta 6 tick; kolay yapmaz.
 - **Neden:** Oyuncu, basit d-tap'in yetmediği bir rakibe karşı zincir kurmayı öğrenir.
 - **Kabul testi:** Canı 4 olan zor bota 5 tick arayla iki ölümcül hasar verilir (ikincisi daha büyük): 20 denemenin en az 18'inde, özellik kapalıyken en çok 2'sinde sağ kalır.
 
@@ -57,21 +58,21 @@ Durum: bekliyor
 
 - **Ne:** Hedef pop'layınca (etkili canı 9 kalır) bot 40 tick baskıya geçer: canı 7'nin üstündeyse elma yemez ve çekilmez, 3 yerine 2 blokta durur, inciyi 10 yerine 6 bloktan itibaren atar. Hedef kılıçla pop'layacak kadar düşükse önce kılıçla vurur, crystal'i 2–6 tick sonra patlatır; zayıf vuruştan sonra crystal hasarının çoğu bağışıklığı aşar.
 - **Neden:** Oyuncu, pop sonrası ilk iki saniyede sakin kalıp toparlanmayı çalışır.
-- **Kabul testi:** 20 maçta hedefin pop'undan sonraki 15 tick içinde hasar veren yeni saldırı oranı en az %70'tir ve kapalıya göre en az 15 puan yüksektir.
+- **Kabul testi:** 24 maçta hedefin pop'undan sonraki 15 tick içinde hasar veren yeni saldırı oranı en az %70'tir ve kapalıya göre en az 15 puan yüksektir.
 
 ## 5. Alçak zemin (low ground)
 Durum: bekliyor
 
 - **Ne:** `Mover.score` yükseklik farkına bakmıyor. Bot hedefle aynı kottaki ya da 1–2 blok alçaktaki yönlere artı, en az 1 blok yüksektekilere eksi puan verir; yüksekte kaldıysa 40 tick içinde iner. Zorluk farkı: kolay bakmaz, orta yarım ağırlık, zor ve usta tam ağırlık.
 - **Neden:** Oyuncu konum üstünlüğünü ve kenarda (ledge) yakalanmamayı öğrenir.
-- **Kabul testi:** ±2 blok kademeli arenada 20 maç: hedef 6 bloktan yakınken bot sürenin en çok %20'sinde hedeften en az 1 blok yüksektedir; aldığı ham hasar kapalıya göre en az %10 azalır.
+- **Kabul testi:** ±2 blok kademeli arenada 24 maç: hedef 6 bloktan yakınken bot sürenin en çok %20'sinde hedeften en az 1 blok yüksektedir; aldığı ham hasar kapalıya göre en az %10 azalır.
 
 ## 6. İnsansı nişan
 Durum: bekliyor
 
 - **Ne:** `Aim.rotate` sapmayı her tick yeniden çekiyor; kolay botun kafası her tick ~4° titriyor (hesap, doğrulanmalı). Sapma, 10–20 tick'te bir yumuşakça değişen tek bir kaymaya dönüşür; dönüş hızlanarak başlar, hedefe yaklaşınca yavaşlar. Ustanın dönüş sınırı 180° yerine 90°/tick, sapması 0,3° olur.
 - **Neden:** Oyuncu robot değil insan görür ve botun bakışından niyetini okumayı öğrenir.
-- **Kabul testi:** Duran hedefe bakan kolay botun 200 tick'lik kaydında tick'ler arası açı değişiminin medyanı en çok 0,5°'dir ve dönüş sınırı hiç aşılmaz. Ustanın 20 maçta patlattığı crystal sayısı kapalıya göre en çok %15 düşer.
+- **Kabul testi:** Duran hedefe bakan kolay botun 200 tick'lik kaydında tick'ler arası açı değişiminin medyanı en çok 0,5°'dir ve dönüş sınırı hiç aşılmaz. Ustanın 24 maçta patlattığı crystal sayısı kapalıya göre en çok %15 düşer.
 
 ## 7. Güvenli anchor
 Durum: bekliyor
@@ -120,21 +121,21 @@ Durum: bekliyor
 
 - **Ne:** `Tactics.value` kendi pop'unu sabit cezayla tartıyor, kalan totem sayısına bakmıyor. Bot kendi totem sayısını ve rakipte gördüğü pop sayısını takasa katar: öndeyken ceza × 0,6, gerideyken × 1,5, son totemde pop takası yok. Rakibin envanterine bakmaz, yalnız gördüğü pop'ları sayar.
 - **Neden:** Oyuncu, duruma göre risk alan bir rakibe karşı takas kararı vermeyi çalışır.
-- **Kabul testi:** 20 maçta kendi patlamasıyla ölen bot en çok 1'dir; botun kendi patlamasından yediği pop, rakibine yaptırdığı pop'un %35'ini geçmez.
+- **Kabul testi:** 24 maçta kendi patlamasıyla ölen bot en çok 1'dir; botun kendi patlamasından yediği pop, rakibine yaptırdığı pop'un %35'ini geçmez.
 
 ## 14. XP ile zırh tamiri
 Durum: bekliyor
 
-- **Ne:** Kitte 2 deste XP şişesi ve Mending var, bot kullanmıyor. Bir zırh parçası %35 dayanıklılığın altına inince ve hedef 6 bloktan uzaksa bot ayağının dibine 2 tick'te bir şişe atar. En düşük parça %70'e çıkınca ya da hedef yaklaşınca bırakır.
+- **Ne:** Kitte 2 deste XP şişesi ve Mending var, bot kullanmıyor. Bir zırh parçası %35 dayanıklılığın altına inince ve hedef 6 bloktan uzaksa bot ayağının dibine 4 tick'te bir şişe atar; daha sık atmak tamiri hızlandırmaz. En düşük parça %60'a çıkınca (~11 sn; hesap, doğrulanmalı) ya da hedef yaklaşınca bırakır.
 - **Neden:** Oyuncu uzun maçta tamir anını kollamayı ve tamir eden rakibi cezalandırmayı öğrenir.
-- **Kabul testi:** Bütün zırhı %20 dayanıklılıkta, hedefi 12 blok uzakta duran bot 200 tick içinde en düşük parçasını en az %50'ye çıkarır; hedef 6 bloktan yakınken 0 şişe atar.
+- **Kabul testi:** Bütün zırhı %20 dayanıklılıkta, hedefi 12 blok uzakta duran bot 20 denemenin en az 17'sinde 300 tick içinde en düşük parçasını en az %40'a çıkarır; hedef 6 bloktan yakınken 0 şişe atar.
 
 ## 15. Maç istatistiği
 Durum: bekliyor
 
 - **Ne:** `Brain`'de 5 sayaç var ama oyuncu görmüyor. `/cbot istatistik` ve maç sonu özeti iki taraf için şunları gösterir: pop, patlatma ve boşa patlatma, hit-crystal ve d-tap başarısı, ortalama yeniden totem süresi (tick), verilen ve alınan hasar. Aynı veri sunucudaki dosyaya maç başına 1 satır JSON olarak eklenir.
 - **Neden:** Oyuncu hangi beceride geliştiğini sayıyla görür; Testçi de ölçümleri buradan okur.
-- **Kabul testi:** 5 maç sonunda dosyada 5 geçerli JSON satırı vardır; pop ve hasar değerleri, testin sunucu olaylarından saydığıyla aynıdır.
+- **Kabul testi:** 8 maç (1 koşu) sonunda dosyada 8 geçerli JSON satırı vardır; pop ve hasar değerleri, testin sunucu olaylarından saydığıyla aynıdır.
 
 ## 16. Antrenman modları
 Durum: bekliyor
@@ -169,7 +170,7 @@ Durum: bekliyor
 
 - **Ne:** `/cbot seviye uyarla`: son 5 turun sonucuna göre bot tık arası, totem süresi ve dönüş hızını iki komşu seviye arasında %10'luk adımlarla kaydırır. Hedef, oyuncunun turların yaklaşık yarısını kazanmasıdır.
 - **Neden:** Oyuncu ne ezilir ne sıkılır, hep sınırında çalışır.
-- **Kabul testi:** Uyarlanan bot sabit orta bota karşı 40 tur oynar; son 20 turda kazanma oranı %35–65 arasındadır.
+- **Kabul testi:** Uyarlanan bot sabit orta bota karşı 40 tur oynar; son 20 turun 6–14'ünü kazanır.
 
 ---
 

@@ -35,6 +35,8 @@ public final class Brain {
 	public int anchorsBlown;
 	public int meleeHits;
 	public int applesEaten;
+	private long thinkNanos;
+	private int thinkTicks;
 
 	public Brain(BotPlayer bot) {
 		this.bot = bot;
@@ -44,6 +46,18 @@ public final class Brain {
 	}
 
 	public void tick() {
+		long start = System.nanoTime();
+		this.think();
+		this.thinkNanos += System.nanoTime() - start;
+		this.thinkTicks++;
+	}
+
+	/** Bir tick'lik kararın ortalama süresi, milisaniye. */
+	public double averageMillis() {
+		return this.thinkTicks == 0 ? 0.0 : this.thinkNanos / 1.0E6 / this.thinkTicks;
+	}
+
+	private void think() {
 		if (this.clickTimer > 0) {
 			this.clickTimer--;
 		}
