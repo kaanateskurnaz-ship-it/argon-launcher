@@ -1,0 +1,13 @@
+{
+	"schemaVersion": 1,
+	"id": "crystalbot-test",
+	"version": "1.0.0",
+	"name": "Crystal PvP Bot testleri",
+	"environment": "*",
+	"entrypoints": {
+		"fabric-gametest": ["proje.crystalbot.test.CoreTests", "proje.crystalbot.test.FightTests"]
+	},
+	"depends": {
+		"crystalbot": "*"
+	}
+}
