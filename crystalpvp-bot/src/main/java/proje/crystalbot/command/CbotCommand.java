@@ -24,12 +24,12 @@ import proje.crystalbot.bot.BotManager;
 import proje.crystalbot.bot.BotPlayer;
 import proje.crystalbot.bot.BotSettings;
 import proje.crystalbot.bot.Kit;
+import proje.crystalbot.bot.Spot;
 
 /** {@code /cbot} komutu. Ayarlar tüm botlara uygulanır. */
 public final class CbotCommand {
 	private static final SuggestionProvider<CommandSourceStack> SKILLS = (context, builder) ->
 		SharedSuggestionProvider.suggest(Arrays.stream(Skill.values()).map(s -> s.id), builder);
-	private static final double SPAWN_DISTANCE = 7.0;
 
 	private CbotCommand() {
 	}
@@ -101,32 +101,31 @@ public final class CbotCommand {
 	private static int spawn(CommandContext<CommandSourceStack> c, Skill skill) throws CommandSyntaxException {
 		ServerPlayer player = c.getSource().getPlayerOrException();
 		ServerLevel level = player.level();
+		Vec3 at = Spot.before(player);
+		if (at == null) {
+			c.getSource().sendFailure(Component.literal("Bot çağrılamadı: önünde ya da altında basacağı yer yok"));
+			return 0;
+		}
 		BotSettings settings = new BotSettings();
 		settings.skill = skill;
 		settings.opponent = player.getUUID();
-		BotPlayer bot = BotManager.spawn(level, BotManager.freeName(level.getServer()), spawnPoint(player), player.getYRot() + 180.0F, settings);
+		BotPlayer bot = BotManager.spawn(level, BotManager.freeName(level.getServer()), at, player.getYRot() + 180.0F, settings);
 		if (bot == null) {
 			c.getSource().sendFailure(Component.literal("Bot çağrılamadı"));
 			return 0;
 		}
 		c.getSource().sendSuccess(() -> Component.literal(bot.getGameProfile().name() + " geldi. Seviye: " + skill.id).withStyle(ChatFormatting.GREEN), true);
+		if (!level.isPvpAllowed()) {
+			warn(c, "Bu dünyada PvP kapalı: kimse hasar almaz");
+		}
+		if (player.isCreative() || player.isSpectator()) {
+			warn(c, "Bot sana saldırmaz, önce hayatta kalma kipine geç: /gamemode survival");
+		}
 		return 1;
 	}
 
-	/** Oyuncunun baktığı yönde, ayağının bastığı ve sığdığı en uzak nokta. */
-	private static Vec3 spawnPoint(ServerPlayer player) {
-		ServerLevel level = player.level();
-		Vec3 look = Vec3.directionFromRotation(0.0F, player.getYRot());
-		for (double d = SPAWN_DISTANCE; d >= 2.0; d -= 1.0) {
-			for (int dy : new int[] {0, 1, -1, 2, -2, 3, -3}) {
-				Vec3 at = player.position().add(look.scale(d)).add(0.0, dy, 0.0);
-				var box = player.getBoundingBox().move(at.subtract(player.position()));
-				if (level.noCollision(player, box) && !level.noCollision(player, box.move(0.0, -1.0, 0.0))) {
-					return at;
-				}
-			}
-		}
-		return player.position();
+	private static void warn(CommandContext<CommandSourceStack> c, String text) {
+		c.getSource().sendSuccess(() -> Component.literal(text).withStyle(ChatFormatting.YELLOW), false);
 	}
 
 	private static int remove(CommandContext<CommandSourceStack> c) {
@@ -148,8 +147,9 @@ public final class CbotCommand {
 
 	private static int kit(CommandContext<CommandSourceStack> c) throws CommandSyntaxException {
 		ServerPlayer player = c.getSource().getPlayerOrException();
-		Kit.equip(player, 10);
-		c.getSource().sendSuccess(() -> Component.literal("Kit verildi").withStyle(ChatFormatting.GREEN), false);
+		boolean kept = Kit.give(player, 10);
+		String text = kept ? "Kit verildi. Eski eşyaların çantanda, sığmayan yere düştü" : "Kit verildi";
+		c.getSource().sendSuccess(() -> Component.literal(text).withStyle(ChatFormatting.GREEN), false);
 		return 1;
 	}
 }

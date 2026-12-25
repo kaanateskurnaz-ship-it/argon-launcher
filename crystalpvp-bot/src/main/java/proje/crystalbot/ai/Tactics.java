@@ -130,9 +130,15 @@ final class Tactics {
 		return this.him.health;
 	}
 
-	/** Şu an tıklanabilecek en kazançlı iş; yoksa null. */
-	@Nullable Option best(boolean anchors, boolean melee) {
-		this.spots(anchors && !RespawnAnchorBlock.canSetSpawn(this.level, this.foe.blockPosition()));
+	/**
+	 * Şu an tıklanabilecek en kazançlı iş; yoksa null.
+	 *
+	 * @param build bloğa tıklamak işe yarıyor mu (korumalı bölgede yaramaz)
+	 */
+	@Nullable Option best(boolean anchors, boolean melee, boolean build) {
+		if (build) {
+			this.spots(anchors && !RespawnAnchorBlock.canSetSpawn(this.level, this.foe.blockPosition()));
+		}
 		if (melee) {
 			this.melee();
 		}

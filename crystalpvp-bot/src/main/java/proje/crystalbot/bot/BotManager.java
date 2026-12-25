@@ -1,5 +1,7 @@
 package proje.crystalbot.bot;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -12,11 +14,15 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /** Tüm botların kaydı: doğurma, silme, ölünce geri getirme. */
 public final class BotManager {
+	private static final Logger LOG = LoggerFactory.getLogger("crystalbot");
 	private static final int CORPSE_TICKS = 20;
 	private static final Map<String, Entry> BOTS = new LinkedHashMap<>();
 
@@ -106,17 +112,34 @@ public final class BotManager {
 
 	private static void disconnect(BotPlayer bot, String reason) {
 		bot.connection.disconnect(Component.literal(reason));
+		deleteFiles(bot);
+	}
+
+	/** Oyuncu listesi her çıkanın dosyalarını yazar; botunkiler dünyada birikmesin. */
+	private static void deleteFiles(BotPlayer bot) {
+		MinecraftServer server = bot.level().getServer();
+		String id = bot.getStringUUID();
+		try {
+			Files.deleteIfExists(server.getWorldPath(LevelResource.PLAYER_DATA_DIR).resolve(id + ".dat"));
+			Files.deleteIfExists(server.getWorldPath(LevelResource.PLAYER_DATA_DIR).resolve(id + ".dat_old"));
+			Files.deleteIfExists(server.getWorldPath(LevelResource.PLAYER_STATS_DIR).resolve(id + ".json"));
+			Files.deleteIfExists(server.getWorldPath(LevelResource.PLAYER_ADVANCEMENTS_DIR).resolve(id + ".json"));
+		} catch (IOException e) {
+			LOG.warn("Botun dosyaları silinemedi", e);
+		}
 	}
 
 	private static void tick(MinecraftServer server) {
 		for (Map.Entry<String, Entry> e : List.copyOf(BOTS.entrySet())) {
 			String name = e.getKey();
 			Entry entry = e.getValue();
+			if (entry.deadTicks <= CORPSE_TICKS && server.getPlayerList().getPlayer(entry.bot.getUUID()) != entry.bot) {
+				// /kick veya başka bir mod botu atmış
+				BOTS.remove(name);
+				deleteFiles(entry.bot);
+				continue;
+			}
 			if (entry.deadTicks < 0) {
-				// /kick veya başka bir mod botu attıysa kaydı da düşür
-				if (server.getPlayerList().getPlayer(entry.bot.getUUID()) != entry.bot) {
-					BOTS.remove(name);
-				}
 				continue;
 			}
 			entry.deadTicks++;
@@ -139,7 +162,7 @@ public final class BotManager {
 			BOTS.remove(name);
 			return;
 		}
-		entry.bot = BotPlayer.join(level, name, entry.settings.home, entry.settings.homeYaw, entry.settings);
+		entry.bot = BotPlayer.join(level, name, Spot.near(level, entry.settings.home), entry.settings.homeYaw, entry.settings);
 		entry.deadTicks = -1;
 		Kit.equip(entry.bot, entry.settings.totems);
 	}

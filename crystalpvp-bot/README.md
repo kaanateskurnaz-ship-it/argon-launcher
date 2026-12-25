@@ -12,7 +12,7 @@ Minecraft Java **26.1** için antrenman rakibi. Komutla çağırırsın, seninle
 
 | Komut | Ne yapar |
 |---|---|
-| `/cbot kit` | Botun kitini sana da verir (envanterini siler) |
+| `/cbot kit` | Botun kitini sana da verir; eski eşyaların çantanda kalır, sığmayan yere düşer |
 | `/cbot baslat [seviye]` | Botu çağırır: `kolay`, `orta`, `zor`, `usta` |
 | `/cbot seviye <seviye>` | Zorluğu değiştirir |
 | `/cbot dur` / `/cbot devam` | Dövüşü duraklatır / sürdürür |

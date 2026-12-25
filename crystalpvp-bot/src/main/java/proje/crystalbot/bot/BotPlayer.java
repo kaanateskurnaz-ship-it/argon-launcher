@@ -1,9 +1,10 @@
 package proje.crystalbot.bot;
 
 import com.mojang.authlib.GameProfile;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.UUIDUtil;
 import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ClientInformation;
@@ -11,6 +12,9 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -33,7 +37,9 @@ public final class BotPlayer extends ServerPlayer {
 	/** Botu dünyaya sokar; kit verilmez, bkz. {@link Kit}. */
 	static BotPlayer join(ServerLevel level, String name, Vec3 pos, float yaw, BotSettings settings) {
 		MinecraftServer server = level.getServer();
-		GameProfile profile = new GameProfile(UUIDUtil.createOfflinePlayerUUID(name), name);
+		// aynı adlı gerçek oyuncunun kimliği (ve dosyaları) ile çakışmasın
+		UUID id = UUID.nameUUIDFromBytes(("crystalbot:" + name).getBytes(StandardCharsets.UTF_8));
+		GameProfile profile = new GameProfile(id, name);
 		BotPlayer bot = new BotPlayer(server, level, profile, settings);
 		bot.snapTo(pos.x, pos.y, pos.z, yaw, 0.0F);
 		server.getPlayerList().placeNewPlayer(new BotConnection(), bot, CommonListenerCookie.createInitial(profile, false));
@@ -60,7 +66,11 @@ public final class BotPlayer extends ServerPlayer {
 		if (this.tickCount % 10 == 0) {
 			this.connection.resetPosition();
 			this.level().getChunkSource().move(this);
+			// /reload başarımları yeniden açar
+			this.getAdvancements().stopListening();
 		}
+		// istemci yeni boyutu yüklediğini bildirene dek vanilla hasar aldırmaz
+		this.hasChangedDimension();
 		if (this.isAlive()) {
 			this.brain.tick();
 		}
@@ -70,6 +80,20 @@ public final class BotPlayer extends ServerPlayer {
 		this.setKnownMovement(moved);
 		this.checkMovementStatistics(moved.x, moved.y, moved.z);
 		this.resetLastActionTime();
+	}
+
+	/** Yerdeki eşyayı ve okları almaz: bot ölünce ya da silinince onlar da yok olurdu. */
+	@Override
+	protected void touch(Entity entity) {
+		if (!(entity instanceof ItemEntity) && !(entity instanceof AbstractArrow)) {
+			super.touch(entity);
+		}
+	}
+
+	/** End çıkışı istemciye jenerik gösterip cevap bekler, bot orada kalırdı; oyuncusunun peşinden boyut da değiştirmesin. */
+	@Override
+	public boolean canUsePortal(boolean ignorePassenger) {
+		return false;
 	}
 
 	/** İstemci, bir bloğa gömülen oyuncuyu (inci duvar dibine inince olur) boşluğa iter; bkz. LocalPlayer.moveTowardsClosestSpace. */

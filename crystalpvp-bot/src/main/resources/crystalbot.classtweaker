@@ -1,2 +1,3 @@
 classTweaker	v1	official
 accessible	field	net/minecraft/world/entity/LivingEntity	lastHurt	F
+extendable	method	net/minecraft/world/entity/player/Player	touch	(Lnet/minecraft/world/entity/Entity;)V

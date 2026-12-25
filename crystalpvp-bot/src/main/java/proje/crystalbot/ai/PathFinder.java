@@ -13,6 +13,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 import proje.crystalbot.bot.BotPlayer;
+import proje.crystalbot.bot.Spot;
 
 /** Rakibe kısa menzilli yol (A*): yürür, bir blok zıplar, düşer; çıkış yoksa altına blok koyup yükselir ya da obsidyeni kazar. */
 final class PathFinder {
@@ -47,21 +48,27 @@ final class PathFinder {
 	private final BotPlayer bot;
 	private final ServerLevel level;
 	private final Vec3 foe;
+	private final boolean build;
 	/** Kalan uzaklık iki kat sayılır: yol en kısası olmayabilir ama çok daha az yere bakılarak bulunur. */
 	private final PriorityQueue<Stop> open = new PriorityQueue<>((a, b) -> Double.compare(a.cost + 2.0 * a.left, b.cost + 2.0 * b.left));
 	private final Long2DoubleOpenHashMap best = new Long2DoubleOpenHashMap();
 
-	private PathFinder(Surroundings blocks, BotPlayer bot, Vec3 foe) {
+	private PathFinder(Surroundings blocks, BotPlayer bot, Vec3 foe, boolean build) {
 		this.blocks = blocks;
 		this.bot = bot;
 		this.level = bot.level();
 		this.foe = foe;
+		this.build = build;
 		this.best.defaultReturnValue(Double.MAX_VALUE);
 	}
 
-	/** Rakibin yanına, oraya varılamıyorsa ona en yakın yere giden duraklar; daha yakını yoksa boş. */
-	static Deque<Stop> find(Surroundings blocks, BotPlayer bot, Vec3 foe) {
-		return new PathFinder(blocks, bot, foe).search();
+	/**
+	 * Rakibin yanına, oraya varılamıyorsa ona en yakın yere giden duraklar; daha yakını yoksa boş.
+	 *
+	 * @param build blok koyup kırabilir mi
+	 */
+	static Deque<Stop> find(Surroundings blocks, BotPlayer bot, Vec3 foe, boolean build) {
+		return new PathFinder(blocks, bot, foe, build).search();
 	}
 
 	/** Patlamanın kıramadığı, dövüşten geriye kalan engel mi. */
@@ -88,7 +95,9 @@ final class PathFinder {
 			for (int[] side : SIDES) {
 				this.walk(stop, side[0], side[1]);
 			}
-			this.build(stop);
+			if (this.build) {
+				this.build(stop);
+			}
 		}
 		Deque<Stop> path = new ArrayDeque<>();
 		for (Stop stop = end; stop.from != null; stop = stop.from) {
@@ -98,7 +107,7 @@ final class PathFinder {
 	}
 
 	private void walk(Stop from, int dx, int dz) {
-		if (!this.step(from, dx, dz, false) && (dx == 0 || dz == 0)) {
+		if (!this.step(from, dx, dz, false) && this.build && (dx == 0 || dz == 0)) {
 			this.step(from, dx, dz, true);
 		}
 	}
@@ -128,7 +137,7 @@ final class PathFinder {
 			return false;
 		}
 		BlockPos at = BlockPos.containing(x, feet + 0.1, z);
-		if (Mover.hazard(this.level, at) || Mover.hazard(this.level, at.above()) || Mover.hazard(this.level, at.below())) {
+		if (Spot.hazard(this.level, at) || Spot.hazard(this.level, at.above()) || Spot.hazard(this.level, at.below())) {
 			return false;
 		}
 		this.add(x, feet, z, false, from, cost);

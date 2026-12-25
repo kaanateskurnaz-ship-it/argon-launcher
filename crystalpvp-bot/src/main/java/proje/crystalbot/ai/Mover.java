@@ -4,14 +4,13 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
-import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 import proje.crystalbot.bot.BotPlayer;
+import proje.crystalbot.bot.Spot;
 
 /** Ayaklar: çevredeki yönleri puanlar, en iyisine klavyeyle (W/A/S/D, zıpla, koş) gider; takılırsa yol arar. */
 final class Mover {
@@ -41,6 +40,40 @@ final class Mover {
 		this.bot.zza = 0.0F;
 		this.bot.setJumping(false);
 		this.bot.setSprinting(false);
+	}
+
+	/** Olduğu yerde bekler; sıvıdaysa batmamak için yüzer. */
+	void rest() {
+		this.stop();
+		this.bot.setJumping(this.bot.isInWater() || this.bot.isInLava());
+	}
+
+	/** Lavda ya da ateşte kaldıysa rakibi bırakıp en yakın güvenli yere çıkar; yoksa false. */
+	boolean escape(Surroundings blocks) {
+		ServerLevel level = this.bot.level();
+		BlockPos feet = this.bot.blockPosition();
+		if (!Spot.hazard(level, feet)) {
+			return false;
+		}
+		Vec3 best = null;
+		for (BlockPos pos : BlockPos.betweenClosed(feet.offset(-4, -1, -4), feet.offset(4, 1, 4))) {
+			if (blocks.top(pos.getX(), pos.getY() - 1, pos.getZ()) != pos.getY()
+				|| !Double.isNaN(blocks.top(pos.getX(), pos.getY(), pos.getZ()))
+				|| !Double.isNaN(blocks.top(pos.getX(), pos.getY() + 1, pos.getZ()))
+				|| Spot.hazard(level, pos) || Spot.hazard(level, pos.above()) || Spot.hazard(level, pos.below())) {
+				continue;
+			}
+			Vec3 way = Vec3.atBottomCenterOf(pos).subtract(this.bot.position());
+			if (best == null || way.lengthSqr() < best.lengthSqr()) {
+				best = way;
+			}
+		}
+		if (best == null) {
+			return false;
+		}
+		this.press(new Vec3(best.x, 0.0, best.z).normalize());
+		this.bot.setJumping(true);
+		return true;
 	}
 
 	/** Vardığı durağı, saldırırken geçip gittikleriyle birlikte yoldan siler. */
@@ -101,7 +134,7 @@ final class Mover {
 	}
 
 	/** Saldıramayan bot rakibe düz yürüyerek de yaklaşamıyorsa yol bulup izler; yol yoksa false. */
-	boolean approach(Surroundings blocks, Vec3 foe) {
+	boolean approach(Surroundings blocks, Vec3 foe, boolean build) {
 		Vec3 pos = this.bot.position();
 		boolean due = --this.pathTimer <= 0;
 		if (++this.idleTicks == 1) {
@@ -109,7 +142,7 @@ final class Mover {
 		} else if (due && this.standing()) {
 			boolean closing = pos.subtract(this.pathFrom).dot(foe.subtract(pos).normalize()) > 1.5;
 			if (!closing || !this.path.isEmpty()) {
-				this.path = PathFinder.find(blocks, this.bot, foe);
+				this.path = PathFinder.find(blocks, this.bot, foe, build);
 			}
 			this.waitFrom(pos);
 		}
@@ -180,8 +213,7 @@ final class Mover {
 		}
 		if (best == Vec3.ZERO) {
 			this.stuckTicks = 0;
-			this.stop();
-			this.bot.setJumping(this.bot.isInWater());
+			this.rest();
 			return;
 		}
 		this.stuckTicks = moved ? 0 : this.stuckTicks + 1;
@@ -229,15 +261,15 @@ final class Mover {
 		}
 		Vec3 pos = this.bot.position();
 		BlockPos feet = BlockPos.containing(pos.x + dir.x, pos.y + 0.1 + result, pos.z + dir.z);
-		if (hazard(level, feet) || hazard(level, feet.above())) {
+		if (Spot.hazard(level, feet) || Spot.hazard(level, feet.above())) {
 			return -1;
 		}
 		for (int drop = 1; drop <= MAX_SAFE_DROP + 1; drop++) {
 			BlockPos below = feet.below(drop);
 			if (!level.getBlockState(below).getCollisionShape(level, below).isEmpty()) {
-				return hazard(level, below) ? -1 : result;
+				return Spot.hazard(level, below) ? -1 : result;
 			}
-			if (hazard(level, below)) {
+			if (Spot.hazard(level, below)) {
 				return -1;
 			}
 			if (level.getFluidState(below).is(FluidTags.WATER)) {
@@ -250,15 +282,6 @@ final class Mover {
 	private boolean fits(Surroundings blocks, AABB box) {
 		ServerLevel level = this.bot.level();
 		return blocks.free(box, this.bot) && level.noEntityCollision(this.bot, box) && level.noBorderCollision(this.bot, box);
-	}
-
-	static boolean hazard(ServerLevel level, BlockPos pos) {
-		BlockState state = level.getBlockState(pos);
-		return state.is(BlockTags.FIRE)
-			|| state.is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK)
-			|| state.is(net.minecraft.world.level.block.Blocks.CACTUS)
-			|| state.is(net.minecraft.world.level.block.Blocks.COBWEB)
-			|| state.getFluidState().is(FluidTags.LAVA);
 	}
 
 	/** İstenen dünya yönünü, bakış yönüne göre W/A/S/D'ye çevirir. */

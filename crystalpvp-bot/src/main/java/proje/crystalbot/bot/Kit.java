@@ -1,5 +1,7 @@
 package proje.crystalbot.bot;
 
+import java.util.ArrayList;
+import java.util.List;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
@@ -27,6 +29,47 @@ public final class Kit {
 	private Kit() {
 	}
 
+	/** Oyuncuya kit verir. Eski eşyasından kitte olmayanlar çantasında kalır, sığmayan yere düşer; kalan varsa true. */
+	public static boolean give(ServerPlayer player, int totems) {
+		List<ItemStack> old = contents(player);
+		equip(player, totems);
+		List<ItemStack> fresh = contents(player);
+		boolean kept = false;
+		for (ItemStack stack : old) {
+			// önceki kitten kalanlar birikmesin: yenisi verilen kadarı düşülür
+			for (ItemStack same : fresh) {
+				if (ItemStack.isSameItemSameComponents(repaired(stack), repaired(same))) {
+					int count = Math.min(stack.getCount(), same.getCount());
+					stack.shrink(count);
+					same.shrink(count);
+				}
+			}
+			kept |= !stack.isEmpty();
+			player.getInventory().placeItemBackInInventory(stack);
+		}
+		return kept;
+	}
+
+	private static List<ItemStack> contents(ServerPlayer player) {
+		List<ItemStack> list = new ArrayList<>();
+		for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+			ItemStack stack = player.getInventory().getItem(i);
+			if (!stack.isEmpty()) {
+				list.add(stack.copy());
+			}
+		}
+		return list;
+	}
+
+	private static ItemStack repaired(ItemStack stack) {
+		ItemStack copy = stack.copyWithCount(1);
+		if (copy.isDamageableItem()) {
+			copy.setDamageValue(0);
+		}
+		return copy;
+	}
+
+	/** Çantayı boşaltıp kiti koyar. */
 	public static void equip(ServerPlayer player, int totems) {
 		HolderLookup.RegistryLookup<Enchantment> ench = player.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
 		Inventory inv = player.getInventory();
@@ -67,10 +110,12 @@ public final class Kit {
 			left--;
 		}
 		int slot = 9;
-		for (Item extra : new Item[] {Items.END_CRYSTAL, Items.END_CRYSTAL, Items.OBSIDIAN, Items.EXPERIENCE_BOTTLE, Items.EXPERIENCE_BOTTLE}) {
-			inv.setItem(slot++, new ItemStack(extra, 64));
+		for (Item extra : new Item[] {Items.END_CRYSTAL, Items.END_CRYSTAL, Items.OBSIDIAN, Items.ENDER_PEARL, Items.EXPERIENCE_BOTTLE, Items.EXPERIENCE_BOTTLE}) {
+			// totem çoksa yedeklerden kısılır
+			if (slot + left < Inventory.INVENTORY_SIZE) {
+				inv.setItem(slot++, new ItemStack(extra, extra.getDefaultMaxStackSize()));
+			}
 		}
-		inv.setItem(slot++, new ItemStack(Items.ENDER_PEARL, 16));
 		for (; left > 0 && slot < Inventory.INVENTORY_SIZE; left--) {
 			inv.setItem(slot++, new ItemStack(Items.TOTEM_OF_UNDYING));
 		}

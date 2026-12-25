@@ -6,6 +6,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EntitySelector;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
@@ -33,6 +34,8 @@ public final class Brain {
 	private int pearlTimer;
 	private int waitTicks;
 	private int ignoreTicks;
+	private int refusals;
+	private int buildPause;
 	private int anchorMoodTimer;
 	private boolean anchorMood;
 	private boolean retreating;
@@ -73,12 +76,15 @@ public final class Brain {
 		if (this.pearlTimer > 0) {
 			this.pearlTimer--;
 		}
+		if (this.buildPause > 0) {
+			this.buildPause--;
+		}
 		this.hands.tick();
 		this.digger.tick();
 		this.mover.tick();
 		ServerPlayer foe = this.findFoe();
-		if (foe == null || this.bot.settings().paused) {
-			this.mover.stop();
+		if (foe == null || this.bot.settings().paused || this.bot.isSpectator()) {
+			this.mover.rest();
 			if (foe != null) {
 				this.aim.at(foe.getEyePosition());
 			}
@@ -109,7 +115,7 @@ public final class Brain {
 		boolean swordReady = this.bot.getMainHandItem().is(Items.NETHERITE_SWORD) && this.bot.getAttackStrengthScale(0.5F) > 0.9F;
 		// yerken tıklayamaz; altına blok koymak için zıpladıysa önce onu bitirsin
 		boolean rising = this.mover.building() != null && !this.bot.onGround();
-		Tactics.Option option = this.bot.isUsingItem() || rising ? null : tactics.best(this.anchorMood, swordReady);
+		Tactics.Option option = this.bot.isUsingItem() || rising ? null : tactics.best(this.anchorMood, swordReady, this.buildPause == 0);
 		Vec3 danger = tactics.dangerLoss() > 3.0F ? tactics.danger() : null;
 		double distance = foe.distanceTo(this.bot);
 
@@ -134,6 +140,7 @@ public final class Brain {
 
 		boolean clicked = false;
 		BlockPos block;
+		Float pitch;
 		if (this.bot.isUsingItem()) {
 			this.aim.at(foe.getEyePosition());
 		} else if (option != null && (!this.retreating || option.score() > 6.0 || option.kind() == Tactics.Kind.BREAK)) {
@@ -151,8 +158,8 @@ public final class Brain {
 			this.dig(block);
 		} else if ((block = this.mover.building()) != null) {
 			this.raise(block, skill);
-		} else if (!this.retreating && distance > 10.0 && this.throwPearl(foe)) {
-			this.click(skill);
+		} else if (!this.retreating && distance > 10.0 && (pitch = this.pearlPitch(foe)) != null) {
+			this.throwPearl(foe, pitch, skill);
 		} else {
 			this.aim.at(foe.getEyePosition());
 			if (this.clickTimer == 0) {
@@ -160,11 +167,14 @@ public final class Brain {
 			}
 		}
 
+		if (this.mover.escape(blocks)) {
+			return;
+		}
 		if (clicked || !free) {
 			this.mover.forget();
 		} else if (option != null || danger != null && !stalled) {
 			this.mover.busy();
-		} else if (this.mover.approach(blocks, foe.position())) {
+		} else if (this.mover.approach(blocks, foe.position(), this.buildPause == 0)) {
 			return;
 		}
 		this.mover.around(blocks, foe.position(), this.retreating ? SAFE_DISTANCE : FIGHT_DISTANCE, danger);
@@ -176,8 +186,8 @@ public final class Brain {
 		if (this.clickTimer == 0 && this.bot.getY() >= pos.getY() + 1.0
 			&& Clicker.crosshair(this.bot) instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
 			&& hit.getBlockPos().equals(pos.below()) && hit.getDirection() == Direction.UP
-			&& this.hands.hold(Items.OBSIDIAN) && Clicker.useOn(this.bot, hit)) {
-			this.click(skill);
+			&& this.hands.hold(Items.OBSIDIAN)) {
+			this.useOn(hit, skill);
 		}
 	}
 
@@ -188,6 +198,7 @@ public final class Brain {
 			this.aim.at(face == null ? Vec3.atCenterOf(pos) : face.getLocation());
 		} else if (this.clickTimer == 0 && this.hands.hold(Items.NETHERITE_PICKAXE) && this.digger.dig(seen)) {
 			this.clickTimer = Digger.PAUSE;
+			this.answered(!PathFinder.diggable(this.bot.level().getBlockState(pos)));
 		}
 	}
 
@@ -195,7 +206,7 @@ public final class Brain {
 		return health < 14.0F && this.hands.has(Items.GOLDEN_APPLE) && !this.bot.getCooldowns().isOnCooldown(Items.GOLDEN_APPLE.getDefaultInstance());
 	}
 
-	/** Nişan alır, nişangâh hedefteyse tıklar; tıkladıysa true. */
+	/** Nişan alır, nişangâh hedefteyse tıklar; işe yaradıysa true. */
 	private boolean perform(Tactics.Option option, Skill skill) {
 		this.aim.at(option.aim());
 		if (this.clickTimer > 0) {
@@ -203,48 +214,38 @@ public final class Brain {
 		}
 		HitResult seen = Clicker.crosshair(this.bot);
 		boolean done = switch (option.kind()) {
-			case BREAK -> {
-				if (!(seen instanceof EntityHitResult hit) || hit.getEntity() != option.entity()) {
-					yield false;
-				}
-				Clicker.attack(this.bot, hit.getEntity());
-				this.crystalsBroken++;
-				yield true;
-			}
-			case MELEE -> {
-				if (!(seen instanceof EntityHitResult hit) || hit.getEntity() != option.entity()) {
-					yield false;
-				}
-				Clicker.attack(this.bot, hit.getEntity());
-				this.meleeHits++;
-				yield true;
-			}
-			case CRYSTAL -> {
-				if (this.clickBlock(option, seen, Items.END_CRYSTAL)) {
-					this.crystalsPlaced++;
-					yield true;
-				}
-				yield false;
-			}
-			case BASE -> this.clickBlock(option, seen, Items.OBSIDIAN);
-			case ANCHOR -> this.clickBlock(option, seen, Items.RESPAWN_ANCHOR);
-			case CHARGE -> this.clickBlock(option, seen, Items.GLOWSTONE);
-			case BLOW -> {
-				if (this.clickBlock(option, seen, Items.NETHERITE_SWORD)) {
-					this.anchorsBlown++;
-					yield true;
-				}
-				yield false;
-			}
+			case BREAK, MELEE -> this.clickEntity(option, seen, skill);
+			case CRYSTAL -> this.clickBlock(option, seen, Items.END_CRYSTAL, skill);
+			case BASE -> this.clickBlock(option, seen, Items.OBSIDIAN, skill);
+			case ANCHOR -> this.clickBlock(option, seen, Items.RESPAWN_ANCHOR, skill);
+			case CHARGE -> this.clickBlock(option, seen, Items.GLOWSTONE, skill);
+			case BLOW -> this.clickBlock(option, seen, Items.NETHERITE_SWORD, skill);
 		};
 		if (done) {
-			this.click(skill);
+			switch (option.kind()) {
+				case BREAK -> this.crystalsBroken++;
+				case MELEE -> this.meleeHits++;
+				case CRYSTAL -> this.crystalsPlaced++;
+				case BLOW -> this.anchorsBlown++;
+				default -> {
+				}
+			}
 		}
 		return done;
 	}
 
+	/** Nişangâh seçilen varlıktaysa sol tıklar. */
+	private boolean clickEntity(Tactics.Option option, HitResult seen, Skill skill) {
+		if (!(seen instanceof EntityHitResult hit) || hit.getEntity() != option.entity()) {
+			return false;
+		}
+		Clicker.attack(this.bot, hit.getEntity());
+		this.click(skill);
+		return true;
+	}
+
 	/** Nişangâh planlanan yüzeydeyse eşyayı ele alıp sağ tıklar. */
-	private boolean clickBlock(Tactics.Option option, HitResult seen, net.minecraft.world.item.Item item) {
+	private boolean clickBlock(Tactics.Option option, HitResult seen, Item item, Skill skill) {
 		BlockHitResult plan = option.click();
 		if (!(seen instanceof BlockHitResult hit) || hit.getType() == HitResult.Type.MISS || !hit.getBlockPos().equals(plan.getBlockPos())) {
 			return false;
@@ -253,31 +254,46 @@ public final class Brain {
 		if (placing && hit.getDirection() != plan.getDirection()) {
 			return false;
 		}
-		return this.hands.hold(item) && Clicker.useOn(this.bot, hit);
+		return this.hands.hold(item) && this.useOn(hit, skill);
+	}
+
+	/** Bloğa sağ tıklar; sunucu kabul etmese de tık harcanır. */
+	private boolean useOn(BlockHitResult hit, Skill skill) {
+		boolean accepted = Clicker.useOn(this.bot, hit);
+		this.click(skill);
+		this.answered(accepted);
+		return accepted;
+	}
+
+	/** Sunucu blok koymayı ya da kırmayı art arda reddediyorsa (korumalı bölge, arsa) 1, 2, 4... saniye denemez. */
+	private void answered(boolean accepted) {
+		this.refusals = accepted ? 0 : Math.min(this.refusals + 1, 6);
+		if (this.refusals > 1) {
+			this.buildPause = 5 << this.refusals;
+			this.mover.forget();
+		}
 	}
 
 	private void click(Skill skill) {
 		this.clickTimer = skill.clickDelay + (skill.clickJitter > 0 ? this.bot.getRandom().nextInt(skill.clickJitter + 1) : 0);
 	}
 
-	private boolean throwPearl(ServerPlayer foe) {
+	/** Rakibe inci atılabiliyorsa bakılacak dikey açı, yoksa null. */
+	private @Nullable Float pearlPitch(ServerPlayer foe) {
 		if (this.pearlTimer > 0 || this.clickTimer > 0 || !this.hands.has(Items.ENDER_PEARL) || !this.bot.onGround()) {
-			return false;
+			return null;
 		}
-		Float pitch = PearlAim.pitch(this.bot.getEyePosition(), foe.position());
-		if (pitch == null) {
-			return false;
-		}
+		return PearlAim.pitch(this.bot.getEyePosition(), foe.position());
+	}
+
+	private void throwPearl(ServerPlayer foe, float pitch, Skill skill) {
 		Vec3 d = foe.position().subtract(this.bot.position());
 		float yaw = (float)(Mth.atan2(d.z, d.x) * Mth.RAD_TO_DEG) - 90.0F;
 		this.aim.rotate(yaw, pitch);
-		if (Math.abs(Mth.wrapDegrees(yaw - this.bot.getYRot())) > 3.0F || Math.abs(pitch - this.bot.getXRot()) > 2.0F) {
-			return false;
-		}
-		if (this.hands.hold(Items.ENDER_PEARL) && Clicker.use(this.bot)) {
+		if (Math.abs(Mth.wrapDegrees(yaw - this.bot.getYRot())) <= 3.0F && Math.abs(pitch - this.bot.getXRot()) <= 2.0F
+			&& this.hands.hold(Items.ENDER_PEARL) && Clicker.use(this.bot)) {
 			this.pearlTimer = 100;
-			return true;
+			this.click(skill);
 		}
-		return false;
 	}
 }

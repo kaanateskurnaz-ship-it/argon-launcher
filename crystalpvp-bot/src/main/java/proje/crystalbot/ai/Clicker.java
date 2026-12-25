@@ -27,7 +27,8 @@ final class Clicker {
 
 	/** Nişangâhın altında ne var (LocalPlayer.pick ile aynı kural). */
 	static HitResult crosshair(BotPlayer bot) {
-		return trace(bot, bot.getViewVector(1.0F), 0.0);
+		// getViewVector oyuncularda bir tick geriden gelen kafa yönünü verir, istemci kendi bakış yönünü kullanır
+		return trace(bot, Vec3.directionFromRotation(bot.getXRot(), bot.getYRot()), 0.0);
 	}
 
 	/** Göz, verilen noktaya baksaydı nişangâhın altında ne olurdu. */
