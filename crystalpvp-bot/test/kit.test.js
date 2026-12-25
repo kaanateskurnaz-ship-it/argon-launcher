@@ -3,7 +3,8 @@
 const { describe, after } = require('node:test')
 const assert = require('node:assert/strict')
 const { closeSession, sleep, until } = require('./lib/session')
-const { scenario } = require('./lib/scene')
+const { scenario, owned } = require('./lib/scene')
+const { armorKit } = require('./lib/players')
 
 after(closeSession)
 
@@ -27,10 +28,6 @@ async function makeOperator (cmd, bot) {
 
 const NO_OP = 'bu sunucu operatöre komut yetkisi vermiyor (deneme sunucusunun sınırı)'
 const empty = () => []
-const owned = options => {
-  const owners = []
-  return { ...options, bot: { ...options.bot, owners }, build: async arena => { owners.push(`Sahip${arena.slot}`) } }
-}
 
 describe('kit', { concurrency: true }, () => {
   scenario('operatörse kendine ve !kit isteyen sahibine takar', owned({ kit: empty, bot: { autoKit: true } }), async ({ cmd, join, arena, crystal, dummy, names }, t) => {
@@ -40,11 +37,43 @@ describe('kit', { concurrency: true }, () => {
     await until(() => !missing(chief).length, 8000, () => `sahibin kitinde eksik: ${missing(chief).join(', ')}`)
     await until(() => !missing(crystal.bot).length, 8000, () => `botun kitinde eksik: ${missing(crystal.bot).join(', ')}`)
     const armor = await cmd(`data get entity ${names.bot} equipment`)
-    for (const enchantment of ['protection": 4', 'unbreaking": 3', 'mending": 1', 'feather_falling": 4']) assert.ok(armor.includes(enchantment), `zırhta ${enchantment} yok`)
+    for (const enchantment of [':protection": 4', 'blast_protection": 4', 'unbreaking": 3', 'mending": 1', 'feather_falling": 4']) {
+      assert.ok(armor.includes(enchantment), `zırhta ${enchantment} yok`)
+    }
     const items = await cmd(`data get entity ${names.bot} Inventory`)
     for (const enchantment of ['sharpness": 5', 'efficiency": 5']) assert.ok(items.includes(enchantment), `çantada ${enchantment} yok`)
     crystal.fight(names.dummy)
     await until(() => dummy.damage > 0, 15_000, 'kendi kitiyle dövüşemedi')
+  })
+
+  scenario('!kit isteyene dirilince kitini yeniden verir, istemeyenin çantasına dokunmaz', owned({
+    floor: 'obsidian', bot: { autoKit: true }, dummyKit: name => [...armorKit(name), `effect give ${name} resistance infinite 4 true`]
+  }), async ({ cmd, join, arena, crystal, dummy, referee, names }, t) => {
+    if (!await makeOperator(cmd, crystal.bot)) return t.skip(NO_OP)
+    const chief = await join(`Sahip${arena.slot}`)
+    await arena.tp(chief.username, 3.5, 0, 0.5)
+    chief.bot.chat('!kit')
+    await until(() => !missing(chief.bot).length, 8000, () => `kitinde eksik: ${missing(chief.bot).join(', ')}`)
+
+    /** Bot onunla dövüşürken ölür, patlamalardan uzakta kitsiz dirilir. */
+    const lose = async player => {
+      const clicks = referee.counts.place + referee.counts.attack
+      crystal.fight(player.username)
+      await until(() => referee.counts.place + referee.counts.attack > clicks, 10_000, `${player.username} ile dövüşmedi`)
+      await arena.respawnAt(player.username, 10, 0, -10)
+      const { deaths } = player
+      await cmd(`kill ${player.username}`)
+      await until(() => player.deaths > deaths && player.bot.health > 0, 5000, `${player.username} ölüp dirilmedi`)
+    }
+    await lose(dummy)
+    await cmd(`item replace entity ${names.dummy} hotbar.0 with stick 3`)
+    await sleep(2000)
+    assert.deepEqual(dummy.bot.inventory.slots.filter(Boolean).map(({ name, count }) => `${name} ${count}`), ['stick 3'])
+
+    await lose(chief)
+    await until(() => !missing(chief.bot).length, 5000, () => `dirilince kitinde eksik: ${missing(chief.bot).join(', ')}`)
+    chief.damage = 0
+    await until(() => chief.damage > 0, 10_000, 'kitini yeniden alan rakiple dövüşü sürdürmedi')
   })
 
   scenario('operatörken girince kendiliğinden kit takar', { kit: empty, bot: { autoKit: true } }, async ({ cmd, server, crystal, events, names }, t) => {

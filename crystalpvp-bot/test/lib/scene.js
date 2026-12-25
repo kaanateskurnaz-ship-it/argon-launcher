@@ -172,4 +172,20 @@ function scenario (name, options, run) {
   })
 }
 
-module.exports = { scenario, createScene, createDuel, startBot, caughtErrors, num }
+/**
+ * Botun sahibi olan sahne seçenekleri. Sahibin adı arena numarasını taşır; sahne kurulmadan bilinmediği için sahip listesi
+ * canlı bir dizidir.
+ */
+function owned (options = {}, owner = 'Sahip') {
+  const owners = []
+  return {
+    ...options,
+    bot: { ...options.bot, owners },
+    build: async (arena, cmd) => {
+      owners.push(owner + arena.slot)
+      await options.build?.(arena, cmd)
+    }
+  }
+}
+
+module.exports = { scenario, owned, createScene, createDuel, startBot, caughtErrors, num }

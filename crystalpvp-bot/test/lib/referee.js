@@ -172,6 +172,8 @@ class Referee {
     this.setSkill(skill)
     this.violations = []
     this.counts = { attack: 0, place: 0, use: 0, dig: 0 }
+    /** Oyuncu adı → ona kaç kez vurdu. */
+    this.hits = {}
     /** Yalnız henüz gönderilmemiş konumla tutan tıklar: vanilla'da olmaz ama tek başına hile değil. */
     this.unsentReach = 0
     this.maxTurn = 0
@@ -325,6 +327,7 @@ class Referee {
       this.#report('look', `${kind}: artık olmayan varlığa (${id})`)
       return
     }
+    if (kind === 'vurma' && entity.username) this.hits[entity.username] = (this.hits[entity.username] ?? 0) + 1
     this.#click(`${kind} ${nameOf(entity)}`, (eye, look) => checkEntity(this.bot, entity, eye, look))
     const crystal = this.crystals.get(id)
     if (kind === 'vurma' && crystal && !crystal.hit) {
