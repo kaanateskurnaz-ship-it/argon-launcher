@@ -1,6 +1,7 @@
 package proje.crystalbot.ai;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.CollisionGetter;
@@ -73,6 +74,16 @@ final class Surroundings {
 		}
 		VoxelShape shape = state.getCollisionShape(this.level, this.cursor);
 		return shape.isEmpty() ? EMPTY : shape == Shapes.block() ? FULL : OTHER;
+	}
+
+	/** Bloğun üst yüzünün yüksekliği; çarpılacak yeri yoksa NaN. */
+	double top(int x, int y, int z) {
+		byte cell = this.cell(x, y, z);
+		if (cell != OTHER) {
+			return cell == FULL ? y + 1.0 : Double.NaN;
+		}
+		VoxelShape shape = this.level.getBlockState(this.cursor.set(x, y, z)).getCollisionShape(this.level, this.cursor);
+		return shape.isEmpty() ? Double.NaN : y + shape.max(Direction.Axis.Y);
 	}
 
 	/** Kutu hiçbir bloğa değmiyor mu; CollisionGetter.noBlockCollision ile aynı sonuç. */

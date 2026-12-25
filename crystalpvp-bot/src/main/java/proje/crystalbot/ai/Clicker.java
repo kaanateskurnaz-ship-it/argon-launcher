@@ -27,15 +27,17 @@ final class Clicker {
 
 	/** Nişangâhın altında ne var (LocalPlayer.pick ile aynı kural). */
 	static HitResult crosshair(BotPlayer bot) {
-		return trace(bot, bot.getViewVector(1.0F));
+		return trace(bot, bot.getViewVector(1.0F), 0.0);
 	}
 
 	/** Göz, verilen noktaya baksaydı nişangâhın altında ne olurdu. */
 	static HitResult lookingAt(BotPlayer bot, Vec3 point) {
-		return trace(bot, point.subtract(bot.getEyePosition()).normalize());
+		// aynı uzaklıktaki blokla varlıktan hangisinin öne çıkacağı yuvarlamaya kalır; plan buna güvenmesin
+		return trace(bot, point.subtract(bot.getEyePosition()).normalize(), 0.001);
 	}
 
-	private static HitResult trace(BotPlayer bot, Vec3 dir) {
+	/** @param margin varlık, arkasındaki bloktan en az bu kadar önde olmalı (uzaklığın karesi) */
+	private static HitResult trace(BotPlayer bot, Vec3 dir, double margin) {
 		double blockRange = bot.blockInteractionRange();
 		double entityRange = bot.entityInteractionRange();
 		double range = Math.max(blockRange, entityRange);
@@ -47,7 +49,7 @@ final class Clicker {
 		}
 		AABB box = bot.getBoundingBox().expandTowards(dir.scale(range)).inflate(1.0);
 		EntityHitResult entity = ProjectileUtil.getEntityHitResult(bot, eye, eye.add(dir.scale(range)), box, EntitySelector.CAN_BE_PICKED, range * range);
-		if (entity != null && entity.getLocation().distanceToSqr(eye) < blockDistSq) {
+		if (entity != null && entity.getLocation().distanceToSqr(eye) < blockDistSq - margin) {
 			return within(entity, eye, entityRange);
 		}
 		return within(block, eye, blockRange);

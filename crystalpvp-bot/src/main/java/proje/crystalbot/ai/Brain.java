@@ -1,6 +1,8 @@
 package proje.crystalbot.ai;
 
 import java.util.Comparator;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EntitySelector;
@@ -18,13 +20,19 @@ public final class Brain {
 	private static final double SIGHT = 64.0;
 	private static final double FIGHT_DISTANCE = 3.0;
 	private static final double SAFE_DISTANCE = 9.0;
+	/** Bu kadar tick tıklayamadığı saldırıyı ya da geçmeyen tehlikeyi beklemeyi {@link #IGNORE} tick bırakır; yoksa yerinde kilitlenir. */
+	private static final int MAX_WAIT = 40;
+	private static final int IGNORE = 80;
 
 	private final BotPlayer bot;
 	private final Aim aim;
 	private final Hands hands;
 	private final Mover mover;
+	private final Digger digger;
 	private int clickTimer;
 	private int pearlTimer;
+	private int waitTicks;
+	private int ignoreTicks;
 	private int anchorMoodTimer;
 	private boolean anchorMood;
 	private boolean retreating;
@@ -43,6 +51,7 @@ public final class Brain {
 		this.aim = new Aim(bot);
 		this.hands = new Hands(bot);
 		this.mover = new Mover(bot);
+		this.digger = new Digger(bot);
 	}
 
 	public void tick() {
@@ -65,6 +74,8 @@ public final class Brain {
 			this.pearlTimer--;
 		}
 		this.hands.tick();
+		this.digger.tick();
+		this.mover.tick();
 		ServerPlayer foe = this.findFoe();
 		if (foe == null || this.bot.settings().paused) {
 			this.mover.stop();
@@ -96,18 +107,39 @@ public final class Brain {
 		Surroundings blocks = new Surroundings(this.bot.level(), this.bot.blockPosition());
 		Tactics tactics = new Tactics(this.bot, foe, blocks, totem);
 		boolean swordReady = this.bot.getMainHandItem().is(Items.NETHERITE_SWORD) && this.bot.getAttackStrengthScale(0.5F) > 0.9F;
-		// yerken tıklayamaz, saldırı aramaya gerek yok
-		Tactics.Option option = this.bot.isUsingItem() ? null : tactics.best(this.anchorMood, swordReady);
+		// yerken tıklayamaz; altına blok koymak için zıpladıysa önce onu bitirsin
+		boolean rising = this.mover.building() != null && !this.bot.onGround();
+		Tactics.Option option = this.bot.isUsingItem() || rising ? null : tactics.best(this.anchorMood, swordReady);
+		Vec3 danger = tactics.dangerLoss() > 3.0F ? tactics.danger() : null;
 		double distance = foe.distanceTo(this.bot);
 
 		float health = tactics.myHealth();
 		boolean weak = !totem && health < 14.0F || health < 7.0F;
 		this.retreating = weak || this.retreating && health < 14.0F && !totem;
 
+		boolean free = !this.retreating && !this.bot.isUsingItem();
+		if (!free) {
+			this.waitTicks = 0;
+			this.ignoreTicks = 0;
+		} else if (this.ignoreTicks > 0) {
+			this.ignoreTicks--;
+		} else if ((option != null || danger != null) && ++this.waitTicks > MAX_WAIT) {
+			this.waitTicks = 0;
+			this.ignoreTicks = IGNORE;
+		}
+		boolean stalled = this.ignoreTicks > 0;
+		if (stalled) {
+			option = null;
+		}
+
+		boolean clicked = false;
+		BlockPos block;
 		if (this.bot.isUsingItem()) {
 			this.aim.at(foe.getEyePosition());
 		} else if (option != null && (!this.retreating || option.score() > 6.0 || option.kind() == Tactics.Kind.BREAK)) {
-			if (this.perform(option, skill)) {
+			clicked = this.perform(option, skill);
+			if (clicked) {
+				this.waitTicks = 0;
 				// tık blokları değiştirmiş olabilir
 				blocks = new Surroundings(this.bot.level(), this.bot.blockPosition());
 			}
@@ -115,6 +147,10 @@ public final class Brain {
 			if (Clicker.use(this.bot)) {
 				this.applesEaten++;
 			}
+		} else if ((block = this.mover.digging()) != null) {
+			this.dig(block);
+		} else if ((block = this.mover.building()) != null) {
+			this.raise(block, skill);
 		} else if (!this.retreating && distance > 10.0 && this.throwPearl(foe)) {
 			this.click(skill);
 		} else {
@@ -124,8 +160,35 @@ public final class Brain {
 			}
 		}
 
-		Vec3 danger = tactics.dangerLoss() > 3.0F ? tactics.danger() : null;
+		if (clicked || !free) {
+			this.mover.forget();
+		} else if (option != null || danger != null && !stalled) {
+			this.mover.busy();
+		} else if (this.mover.approach(blocks, foe.position())) {
+			return;
+		}
 		this.mover.around(blocks, foe.position(), this.retreating ? SAFE_DISTANCE : FIGHT_DISTANCE, danger);
+	}
+
+	/** Zıplarken ayağının altına obsidyen koyar. */
+	private void raise(BlockPos pos, Skill skill) {
+		this.aim.rotate(this.bot.getYRot(), 90.0F);
+		if (this.clickTimer == 0 && this.bot.getY() >= pos.getY() + 1.0
+			&& Clicker.crosshair(this.bot) instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
+			&& hit.getBlockPos().equals(pos.below()) && hit.getDirection() == Direction.UP
+			&& this.hands.hold(Items.OBSIDIAN) && Clicker.useOn(this.bot, hit)) {
+			this.click(skill);
+		}
+	}
+
+	/** Yolunu kapatan obsidyeni kazmayla kırar; nişangâh üstündeyken fareyi oynatmaz. */
+	private void dig(BlockPos pos) {
+		if (!(Clicker.crosshair(this.bot) instanceof BlockHitResult seen) || seen.getType() == HitResult.Type.MISS || !seen.getBlockPos().equals(pos)) {
+			BlockHitResult face = Clicker.findFace(this.bot, pos, side -> true);
+			this.aim.at(face == null ? Vec3.atCenterOf(pos) : face.getLocation());
+		} else if (this.clickTimer == 0 && this.hands.hold(Items.NETHERITE_PICKAXE) && this.digger.dig(seen)) {
+			this.clickTimer = Digger.PAUSE;
+		}
 	}
 
 	private boolean wantsApple(float health) {

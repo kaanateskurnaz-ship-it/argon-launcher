@@ -1,6 +1,8 @@
 package proje.crystalbot.bot;
 
 import com.mojang.authlib.GameProfile;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
 import net.minecraft.server.MinecraftServer;
@@ -10,6 +12,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import proje.crystalbot.ai.Brain;
 
@@ -67,6 +70,44 @@ public final class BotPlayer extends ServerPlayer {
 		this.setKnownMovement(moved);
 		this.checkMovementStatistics(moved.x, moved.y, moved.z);
 		this.resetLastActionTime();
+	}
+
+	/** İstemci, bir bloğa gömülen oyuncuyu (inci duvar dibine inince olur) boşluğa iter; bkz. LocalPlayer.moveTowardsClosestSpace. */
+	@Override
+	public void aiStep() {
+		double side = this.getBbWidth() * 0.35;
+		this.pushOut(this.getX() - side, this.getZ() + side);
+		this.pushOut(this.getX() - side, this.getZ() - side);
+		this.pushOut(this.getX() + side, this.getZ() - side);
+		this.pushOut(this.getX() + side, this.getZ() + side);
+		super.aiStep();
+	}
+
+	private void pushOut(double x, double z) {
+		BlockPos pos = BlockPos.containing(x, this.getY(), z);
+		if (!this.blocked(pos)) {
+			return;
+		}
+		Direction out = null;
+		double closest = Double.MAX_VALUE;
+		for (Direction side : Direction.Plane.HORIZONTAL) {
+			double inside = side.getAxis().choose(x - pos.getX(), 0.0, z - pos.getZ());
+			double distance = side.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 1.0 - inside : inside;
+			if (distance < closest && !this.blocked(pos.relative(side))) {
+				closest = distance;
+				out = side;
+			}
+		}
+		if (out != null) {
+			this.setDeltaMovement(this.getDeltaMovement().with(out.getAxis(), 0.1 * out.getAxisDirection().getStep()));
+		}
+	}
+
+	private boolean blocked(BlockPos pos) {
+		AABB body = this.getBoundingBox();
+		return this.level().collidesWithSuffocatingBlock(
+			this, new AABB(pos.getX(), body.minY, pos.getZ(), pos.getX() + 1.0, body.maxY, pos.getZ() + 1.0).deflate(1.0E-7)
+		);
 	}
 
 	/** Hareketi istemci değil sunucu hesaplar. */

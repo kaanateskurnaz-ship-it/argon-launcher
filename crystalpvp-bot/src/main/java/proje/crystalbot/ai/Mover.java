@@ -1,5 +1,7 @@
 package proje.crystalbot.ai;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
@@ -11,16 +13,24 @@ import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 import proje.crystalbot.bot.BotPlayer;
 
-/** Ayaklar: 8 yönü puanlar, en iyisine klavyeyle (W/A/S/D, zıpla, koş) gider. */
+/** Ayaklar: çevredeki yönleri puanlar, en iyisine klavyeyle (W/A/S/D, zıpla, koş) gider; takılırsa yol arar. */
 final class Mover {
 	private static final double LOOKAHEAD = 1.3;
 	private static final int MAX_SAFE_DROP = 3;
+	/** Saldıramadan bu kadar tick geçince yol aranır; yol da bu aralıkla yenilenir. */
+	private static final int PATIENCE = 15;
+	/** Obsidyen kazmak ~43 tick sürer; bu arada yol değişip kazıyı yarım bırakmasın. */
+	private static final int DIG_PATIENCE = 75;
 
 	private final BotPlayer bot;
 	private int strafeSign = 1;
 	private int strafeTicks;
 	private int stuckTicks;
 	private Vec3 lastPos = Vec3.ZERO;
+	private Deque<PathFinder.Stop> path = new ArrayDeque<>();
+	private int idleTicks;
+	private int pathTimer;
+	private Vec3 pathFrom = Vec3.ZERO;
 
 	Mover(BotPlayer bot) {
 		this.bot = bot;
@@ -31,6 +41,107 @@ final class Mover {
 		this.bot.zza = 0.0F;
 		this.bot.setJumping(false);
 		this.bot.setSprinting(false);
+	}
+
+	/** Vardığı durağı, saldırırken geçip gittikleriyle birlikte yoldan siler. */
+	void tick() {
+		if (!this.standing()) {
+			return;
+		}
+		PathFinder.Stop reached = null;
+		for (PathFinder.Stop stop : this.path) {
+			Vec3 way = stop.pos().subtract(this.bot.position());
+			if (way.horizontalDistance() < 0.3 && Math.abs(way.y) < PathFinder.STEP) {
+				reached = stop;
+			}
+		}
+		while (reached != null && this.path.poll() != reached) {
+		}
+	}
+
+	private boolean standing() {
+		return this.bot.onGround() || this.bot.isInWater();
+	}
+
+	/** Yapacak daha iyi bir işi var: yolu aklında tut ama yeni yol arama. */
+	void busy() {
+		this.idleTicks = 0;
+	}
+
+	/** Saldırdı, kaçıyor ya da yiyor: yola gerek kalmadı. */
+	void forget() {
+		this.idleTicks = 0;
+		this.path.clear();
+	}
+
+	/** Zıplayıp altına blok koyarak yükselecekse bloğun yeri, yoksa null. */
+	@Nullable BlockPos building() {
+		PathFinder.Stop next = this.path.peek();
+		if (next == null || !next.built()) {
+			return null;
+		}
+		Vec3 way = next.pos().subtract(this.bot.position());
+		BlockPos pos = BlockPos.containing(next.pos()).below();
+		return way.horizontalDistance() < 0.7 && Math.abs(way.y) < PathFinder.JUMP && this.bot.level().getBlockState(pos).canBeReplaced() ? pos : null;
+	}
+
+	/** Sıradaki durağa sığmak için kazılacak blok, yoksa null. */
+	@Nullable BlockPos digging() {
+		PathFinder.Stop next = this.path.peek();
+		if (next == null || !this.bot.onGround()) {
+			return null;
+		}
+		for (int y = Mth.floor(Math.max(this.bot.getY(), next.feet()) + 1.7); y >= Mth.floor(next.feet() + 0.01); y--) {
+			BlockPos pos = new BlockPos(next.x(), y, next.z());
+			if (PathFinder.diggable(this.bot.level().getBlockState(pos))) {
+				return pos;
+			}
+		}
+		return null;
+	}
+
+	/** Saldıramayan bot rakibe düz yürüyerek de yaklaşamıyorsa yol bulup izler; yol yoksa false. */
+	boolean approach(Surroundings blocks, Vec3 foe) {
+		Vec3 pos = this.bot.position();
+		boolean due = --this.pathTimer <= 0;
+		if (++this.idleTicks == 1) {
+			this.waitFrom(pos);
+		} else if (due && this.standing()) {
+			boolean closing = pos.subtract(this.pathFrom).dot(foe.subtract(pos).normalize()) > 1.5;
+			if (!closing || !this.path.isEmpty()) {
+				this.path = PathFinder.find(blocks, this.bot, foe);
+			}
+			this.waitFrom(pos);
+		}
+		PathFinder.Stop next = this.path.peek();
+		if (next == null) {
+			return false;
+		}
+		Vec3 way = next.pos().subtract(pos);
+		double distance = way.horizontalDistance();
+		if (distance > 2.0 || way.y > PathFinder.JUMP) {
+			// savrulmuş ya da düşmüş, bu yol artık geçersiz
+			this.path.clear();
+			return false;
+		}
+		if (this.digging() != null) {
+			this.stop();
+			return true;
+		}
+		if (next.built() && distance < 0.2) {
+			// ortalandı; aşağı bakınca zıplar, bloğu Brain koyar
+			this.stop();
+			this.bot.setJumping(this.bot.getXRot() > 80.0F && this.building() != null);
+			return true;
+		}
+		this.press(new Vec3(way.x, 0.0, way.z).normalize());
+		this.bot.setJumping(this.bot.isInWater() || !next.built() && way.y > PathFinder.STEP);
+		return true;
+	}
+
+	private void waitFrom(Vec3 pos) {
+		this.pathFrom = pos;
+		this.pathTimer = this.digging() == null ? PATIENCE : DIG_PATIENCE;
 	}
 
 	/**
@@ -118,15 +229,15 @@ final class Mover {
 		}
 		Vec3 pos = this.bot.position();
 		BlockPos feet = BlockPos.containing(pos.x + dir.x, pos.y + 0.1 + result, pos.z + dir.z);
-		if (this.hazard(level, feet) || this.hazard(level, feet.above())) {
+		if (hazard(level, feet) || hazard(level, feet.above())) {
 			return -1;
 		}
 		for (int drop = 1; drop <= MAX_SAFE_DROP + 1; drop++) {
 			BlockPos below = feet.below(drop);
 			if (!level.getBlockState(below).getCollisionShape(level, below).isEmpty()) {
-				return this.hazard(level, below) ? -1 : result;
+				return hazard(level, below) ? -1 : result;
 			}
-			if (this.hazard(level, below)) {
+			if (hazard(level, below)) {
 				return -1;
 			}
 			if (level.getFluidState(below).is(FluidTags.WATER)) {
@@ -141,13 +252,13 @@ final class Mover {
 		return blocks.free(box, this.bot) && level.noEntityCollision(this.bot, box) && level.noBorderCollision(this.bot, box);
 	}
 
-	private boolean hazard(ServerLevel level, BlockPos pos) {
+	static boolean hazard(ServerLevel level, BlockPos pos) {
 		BlockState state = level.getBlockState(pos);
 		return state.is(BlockTags.FIRE)
 			|| state.is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK)
 			|| state.is(net.minecraft.world.level.block.Blocks.CACTUS)
 			|| state.is(net.minecraft.world.level.block.Blocks.COBWEB)
-			|| level.getFluidState(pos).is(FluidTags.LAVA);
+			|| state.getFluidState().is(FluidTags.LAVA);
 	}
 
 	/** İstenen dünya yönünü, bakış yönüne göre W/A/S/D'ye çevirir. */
