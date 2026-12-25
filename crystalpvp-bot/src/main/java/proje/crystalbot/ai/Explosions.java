@@ -1,5 +1,6 @@
 package proje.crystalbot.ai;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.DamageTypeTags;
@@ -12,10 +13,8 @@ import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
-import net.minecraft.world.level.BlockGetter;
-import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.CollisionGetter;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 /** 26.1'in patlama hasarının birebir hesabı (ServerExplosion, Player.hurtServer, CombatRules). */
@@ -26,8 +25,12 @@ public final class Explosions {
 	private Explosions() {
 	}
 
-	/** Gövdenin patlamayı gören oranı; {@code view} henüz konmamış blokları da içerebilir. */
-	public static float exposure(BlockGetter view, Vec3 center, AABB bb, Entity entity) {
+	/** Gövdenin patlamayı gören oranı. */
+	public static float exposure(CollisionGetter level, Vec3 center, AABB bb, Entity entity) {
+		return exposure(new Surroundings(level, BlockPos.containing(center)), center, bb, entity);
+	}
+
+	static float exposure(Surroundings blocks, Vec3 center, AABB bb, Entity entity) {
 		double xs = 1.0 / ((bb.maxX - bb.minX) * 2.0 + 1.0);
 		double ys = 1.0 / ((bb.maxY - bb.minY) * 2.0 + 1.0);
 		double zs = 1.0 / ((bb.maxZ - bb.minZ) * 2.0 + 1.0);
@@ -41,7 +44,7 @@ public final class Explosions {
 					Vec3 from = new Vec3(
 						Mth.lerp(xx, bb.minX, bb.maxX) + xOffset, Mth.lerp(yy, bb.minY, bb.maxY), Mth.lerp(zz, bb.minZ, bb.maxZ) + zOffset
 					);
-					if (view.clip(new ClipContext(from, center, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, entity)).getType() == HitResult.Type.MISS) {
+					if (blocks.clear(from, center, entity)) {
 						hits++;
 					}
 					count++;

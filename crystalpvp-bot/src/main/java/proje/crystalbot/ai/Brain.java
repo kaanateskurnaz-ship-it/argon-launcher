@@ -93,9 +93,11 @@ public final class Brain {
 			this.anchorMood = this.bot.getRandom().nextFloat() < skill.anchorChance;
 		}
 		boolean totem = this.hands.protectedByTotem();
-		Tactics tactics = new Tactics(this.bot, foe, totem);
+		Surroundings blocks = new Surroundings(this.bot.level(), this.bot.blockPosition());
+		Tactics tactics = new Tactics(this.bot, foe, blocks, totem);
 		boolean swordReady = this.bot.getMainHandItem().is(Items.NETHERITE_SWORD) && this.bot.getAttackStrengthScale(0.5F) > 0.9F;
-		Tactics.Option option = tactics.best(this.anchorMood, swordReady);
+		// yerken tıklayamaz, saldırı aramaya gerek yok
+		Tactics.Option option = this.bot.isUsingItem() ? null : tactics.best(this.anchorMood, swordReady);
 		double distance = foe.distanceTo(this.bot);
 
 		float health = tactics.myHealth();
@@ -105,7 +107,10 @@ public final class Brain {
 		if (this.bot.isUsingItem()) {
 			this.aim.at(foe.getEyePosition());
 		} else if (option != null && (!this.retreating || option.score() > 6.0 || option.kind() == Tactics.Kind.BREAK)) {
-			this.perform(option, skill);
+			if (this.perform(option, skill)) {
+				// tık blokları değiştirmiş olabilir
+				blocks = new Surroundings(this.bot.level(), this.bot.blockPosition());
+			}
 		} else if (this.wantsApple(health) && this.clickTimer == 0 && this.hands.hold(Items.GOLDEN_APPLE)) {
 			if (Clicker.use(this.bot)) {
 				this.applesEaten++;
@@ -120,17 +125,18 @@ public final class Brain {
 		}
 
 		Vec3 danger = tactics.dangerLoss() > 3.0F ? tactics.danger() : null;
-		this.mover.around(foe.position(), this.retreating ? SAFE_DISTANCE : FIGHT_DISTANCE, danger);
+		this.mover.around(blocks, foe.position(), this.retreating ? SAFE_DISTANCE : FIGHT_DISTANCE, danger);
 	}
 
 	private boolean wantsApple(float health) {
 		return health < 14.0F && this.hands.has(Items.GOLDEN_APPLE) && !this.bot.getCooldowns().isOnCooldown(Items.GOLDEN_APPLE.getDefaultInstance());
 	}
 
-	private void perform(Tactics.Option option, Skill skill) {
+	/** Nişan alır, nişangâh hedefteyse tıklar; tıkladıysa true. */
+	private boolean perform(Tactics.Option option, Skill skill) {
 		this.aim.at(option.aim());
 		if (this.clickTimer > 0) {
-			return;
+			return false;
 		}
 		HitResult seen = Clicker.crosshair(this.bot);
 		boolean done = switch (option.kind()) {
@@ -171,6 +177,7 @@ public final class Brain {
 		if (done) {
 			this.click(skill);
 		}
+		return done;
 	}
 
 	/** Nişangâh planlanan yüzeydeyse eşyayı ele alıp sağ tıklar. */

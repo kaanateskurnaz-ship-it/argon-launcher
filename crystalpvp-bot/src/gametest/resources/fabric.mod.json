@@ -5,7 +5,20 @@
 	"name": "Crystal PvP Bot testleri",
 	"environment": "*",
 	"entrypoints": {
-		"fabric-gametest": ["proje.crystalbot.test.CoreTests", "proje.crystalbot.test.CommandTests", "proje.crystalbot.test.FightTests", "proje.crystalbot.test.Lab"]
+		"main": [
+			"proje.crystalbot.test.RestartCheck"
+		],
+		"fabric-gametest": [
+			"proje.crystalbot.test.CoreTests",
+			"proje.crystalbot.test.PlayerTests",
+			"proje.crystalbot.test.CommandTests",
+			"proje.crystalbot.test.LifecycleTests",
+			"proje.crystalbot.test.EnvironmentTests",
+			"proje.crystalbot.test.FairnessTests",
+			"proje.crystalbot.test.FightTests",
+			"proje.crystalbot.test.Lab",
+			"proje.crystalbot.test.Soak"
+		]
 	},
 	"depends": {
 		"crystalbot": "*"

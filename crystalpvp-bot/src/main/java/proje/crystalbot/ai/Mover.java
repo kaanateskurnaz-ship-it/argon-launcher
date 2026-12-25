@@ -34,11 +34,12 @@ final class Mover {
 	}
 
 	/**
+	 * @param blocks  çevrenin bu tick'teki hali
 	 * @param focus   uzaklığı ayarlanacak nokta (rakip)
 	 * @param ideal   korunmak istenen yatay uzaklık
 	 * @param danger  uzak durulacak nokta (tehditkâr crystal) ya da null
 	 */
-	void around(Vec3 focus, double ideal, @Nullable Vec3 danger) {
+	void around(Surroundings blocks, Vec3 focus, double ideal, @Nullable Vec3 danger) {
 		if (--this.strafeTicks <= 0) {
 			this.strafeTicks = 12 + this.bot.getRandom().nextInt(24);
 			this.strafeSign = this.bot.getRandom().nextBoolean() ? 1 : -1;
@@ -55,7 +56,7 @@ final class Mover {
 		for (int i = 0; i < 16; i++) {
 			double angle = i * Math.PI / 8.0;
 			Vec3 dir = new Vec3(Math.cos(angle), 0.0, Math.sin(angle));
-			int walk = this.walkable(dir);
+			int walk = this.walkable(blocks, dir);
 			if (walk < 0) {
 				continue;
 			}
@@ -101,14 +102,14 @@ final class Mover {
 	}
 
 	/** -1: gidilemez, 0: düz, 1: bir blok zıplamak gerekir. */
-	private int walkable(Vec3 dir) {
+	private int walkable(Surroundings blocks, Vec3 dir) {
 		ServerLevel level = this.bot.level();
 		AABB body = this.bot.getBoundingBox().deflate(0.01);
 		int result = 0;
 		for (double step : new double[] {0.5, 1.0}) {
 			AABB next = body.move(dir.x * step, 0.0, dir.z * step);
-			if (!level.noCollision(this.bot, next)) {
-				if (level.noCollision(this.bot, next.move(0.0, 1.1, 0.0)) && level.noCollision(this.bot, body.move(0.0, 1.1, 0.0))) {
+			if (!this.fits(blocks, next)) {
+				if (this.fits(blocks, next.move(0.0, 1.1, 0.0)) && this.fits(blocks, body.move(0.0, 1.1, 0.0))) {
 					result = 1;
 					break;
 				}
@@ -133,6 +134,11 @@ final class Mover {
 			}
 		}
 		return -1;
+	}
+
+	private boolean fits(Surroundings blocks, AABB box) {
+		ServerLevel level = this.bot.level();
+		return blocks.free(box, this.bot) && level.noEntityCollision(this.bot, box) && level.noBorderCollision(this.bot, box);
 	}
 
 	private boolean hazard(ServerLevel level, BlockPos pos) {
