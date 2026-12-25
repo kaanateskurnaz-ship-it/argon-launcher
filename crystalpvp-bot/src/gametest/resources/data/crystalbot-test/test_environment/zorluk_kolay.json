@@ -1,5 +1,0 @@
-{
-	"type": "minecraft:function",
-	"setup": "crystalbot-test:zorluk_kolay",
-	"teardown": "crystalbot-test:zorluk_normal"
-}

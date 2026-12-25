@@ -1,5 +1,2 @@
-.gradle/
-build/
-run/
-out/
-*.class
+node_modules/
+ayarlar.json

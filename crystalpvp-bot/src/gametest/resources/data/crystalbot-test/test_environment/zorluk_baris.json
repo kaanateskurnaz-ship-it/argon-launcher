@@ -1,5 +1,0 @@
-{
-	"type": "minecraft:function",
-	"setup": "crystalbot-test:zorluk_baris",
-	"teardown": "crystalbot-test:zorluk_normal"
-}

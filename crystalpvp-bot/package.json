@@ -1,0 +1,18 @@
+{
+  "name": "crystalpvp-bot",
+  "version": "1.0.0",
+  "description": "Minecraft 26.1 için Crystal PvP antrenman botu (Mineflayer)",
+  "private": true,
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node bot.js",
+    "test": "node test/calistir.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "mineflayer": "4.39.1",
+    "vec3": "0.1.10"
+  }
+}

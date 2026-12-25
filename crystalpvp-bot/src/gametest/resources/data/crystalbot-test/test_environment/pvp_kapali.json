@@ -1,7 +1,0 @@
-{
-	"type": "minecraft:game_rules",
-	"rules": {
-		"minecraft:pvp": false,
-		"minecraft:keep_inventory": true
-	}
-}

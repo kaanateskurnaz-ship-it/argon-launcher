@@ -1,0 +1,11 @@
+{
+  "sunucu": "localhost",
+  "port": 25565,
+  "kullaniciAdi": "CrystalBot",
+  "giris": "offline",
+  "surum": "26.1",
+  "seviye": "orta",
+  "sahipler": [],
+  "otoKit": true,
+  "kitKomutu": ""
+}

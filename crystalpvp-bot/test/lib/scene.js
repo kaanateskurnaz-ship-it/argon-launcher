@@ -1,0 +1,128 @@
+'use strict'
+const { test } = require('node:test')
+const { createCrystalBot } = require('../..')
+const { useSession, sleep, until } = require('./session')
+const { createArena } = require('./arena')
+const { joinPlayer, reset, fullKit, armorKit } = require('./players')
+const { Referee } = require('./referee')
+
+const READY_TIMEOUT = 15_000
+
+/** Bot kendi istisnalarını yakalayıp günlüğe yazar; testte bunlar çökme sayılır. */
+const caughtErrors = logs => logs.filter(line => /^Hata \(/.test(line))
+
+const num = value => Number(value).toFixed(1).replace('.', ',')
+
+/** Crystal botunu başlatır: hakem takar, günlüğünü ve olaylarını toplar. */
+function startBot (server, options) {
+  const events = { ready: 0, death: 0, pop: 0, end: 0 }
+  const logs = []
+  const crystal = createCrystalBot({
+    host: server.host, port: server.port, autoKit: false, log: (...text) => logs.push(text.join(' ')), ...options
+  })
+  const referee = new Referee(options.skill ?? 'orta')
+  const watch = () => { if (crystal.bot) referee.watch(crystal.bot) }
+  watch()
+  crystal.on('ready', watch)
+  for (const name of Object.keys(events)) crystal.on(name, () => { events[name]++ })
+  return { crystal, referee, events, logs }
+}
+
+/**
+ * Arena + kitli duran kukla + crystal botu. Bot (0,5; 5,5)'te kuzeye, kukla (0,5; 0,5)'te güneye bakar.
+ * kit: botun eşya komutları (ad → komut dizisi); dummyKit: kuklanınkiler.
+ */
+async function createScene ({
+  skill = 'orta', floor = 'stone', radius = 16, totems = 2, dummyTotems = 0, botAt = [0.5, 0, 5.5], dummyAt = [0.5, 0, 0.5],
+  kit = name => fullKit(name, totems), dummyKit = name => armorKit(name, dummyTotems),
+  build = async () => {}, bot: botOptions = {}, via = server => server, dummy: wantsDummy = true
+} = {}) {
+  const { server, cmd } = await useSession()
+  const arena = await createArena(cmd, { floor, radius })
+  const names = { bot: `Bot${arena.slot}`, dummy: `Kukla${arena.slot}` }
+  const scene = { server, cmd, arena, names, extras: [], num }
+
+  scene.close = async () => {
+    scene.crystal?.quit()
+    for (const extra of [scene.dummy, ...scene.extras]) extra?.quit()
+    await sleep(50)
+    await arena.clear()
+  }
+  scene.join = async (name, commands = []) => {
+    const player = await joinPlayer(server, name)
+    scene.extras.push(player)
+    await cmd.all([`gamemode survival ${name}`, ...commands])
+    return player
+  }
+  scene.describe = () => describe(scene)
+  /** Bot verilen yerde, zemini yüklü ve kuklayı görüyor mu. */
+  scene.settled = ([x, y, z]) => {
+    const { bot } = scene.crystal
+    if (!bot?.entity?.position || !bot.blockAt(bot.entity.position.offset(0, -1, 0))) return false
+    const at = arena.rel(bot.entity.position)
+    return Math.hypot(at.x - x, at.y - y, at.z - z) < 1 && (!scene.dummy || Boolean(bot.players[names.dummy]?.entity))
+  }
+
+  try {
+    await build(arena, cmd)
+    Object.assign(scene, startBot(await via(server), { username: names.bot, skill, ...botOptions }))
+    await Promise.all([
+      wantsDummy && joinPlayer(server, names.dummy).then(player => { scene.dummy = player }),
+      until(() => scene.events.ready > 0, READY_TIMEOUT, 'bot hazır olmadı')
+    ])
+    const list = [...reset(names.bot), ...kit(names.bot)]
+    if (wantsDummy) list.push(...reset(names.dummy), ...dummyKit(names.dummy))
+    await cmd.all(list)
+    await arena.respawnAt(names.bot, ...botAt)
+    await arena.tp(names.bot, ...botAt, 180)
+    if (wantsDummy) {
+      await arena.respawnAt(names.dummy, ...dummyAt)
+      await arena.tp(names.dummy, ...dummyAt, 0)
+    }
+    await until(() => scene.settled(botAt), 5000, 'bot arenaya geçmedi')
+    // RCON bot paketlerinden önce işlenebilir; çanta istemciye insin
+    await sleep(150)
+    if (scene.dummy) scene.dummy.damage = 0
+  } catch (e) {
+    e.message += `\n${describe(scene)}`
+    await scene.close()
+    throw e
+  }
+  return scene
+
+  function describe ({ crystal, dummy, referee, logs }) {
+    const lines = []
+    const mf = crystal?.bot
+    if (mf?.entity?.position) {
+      const { stats } = crystal
+      lines.push(`bot: can ${num(mf.health ?? 0)}, yer ${place(arena.rel(mf.entity.position))}, elinde ${mf.heldItem?.name ?? 'boş'}, ` +
+        `crystal ${stats?.crystalsPlaced}/${stats?.crystalsBroken}, anchor ${stats?.anchorsBlown}, kılıç ${stats?.meleeHits}, elma ${stats?.applesEaten}, totem ${stats?.totemsUsed}, ölüm ${stats?.deaths}`)
+    }
+    if (dummy) lines.push(`kukla: can ${num(dummy.bot.health ?? 0)}, yer ${place(arena.rel(dummy.bot.entity.position))}, aldığı hasar ${num(dummy.damage)}, totem ${dummy.pops}`)
+    if (referee) lines.push(`hakem: ${referee.summary()}`)
+    if (logs?.length) lines.push(`günlük: ${logs.slice(-4).join(' | ').slice(0, 400)}`)
+    return lines.join('\n')
+  }
+}
+
+const place = ({ x, y, z }) => `(${num(x)}; ${num(y)}; ${num(z)})`
+
+/** Sahnesi hazır test. Kalırsa hata metnine botun, kuklanın ve hakemin durumu eklenir. */
+function scenario (name, options, run) {
+  const { timeout = 60_000, ...setup } = options
+  test(name, { timeout }, async t => {
+    const scene = await createScene(setup)
+    try {
+      await run(scene, t)
+      const errors = caughtErrors(scene.logs)
+      if (errors.length) throw new Error(`bot ${errors.length} istisna yuttu: ${errors[0].split('\n').slice(0, 3).join(' ')}`)
+    } catch (e) {
+      e.message += `\n${scene.describe()}`
+      throw e
+    } finally {
+      await scene.close()
+    }
+  })
+}
+
+module.exports = { scenario, createScene, startBot, caughtErrors, num }
