@@ -72,7 +72,7 @@ Durum: bekliyor
 
 ## 8. Alçak zemin
 Durum: bekliyor
-- **Ne:** Crystal'den 1 blok yüksekte duran onu bütünüyle görür: 2 bloktan net hasar ~2,4'ten ~17'ye çıkar (hesap), ama `Mover.around` yüksekliğe bakmıyor. Bot hedefle aynı kottaki ya da 1–2 blok alçaktaki yönlere artı, yüksektekilere eksi puan verir; yüksekte kaldıysa 40 tick içinde iner. Kolay bakmaz, orta yarım ağırlıkla bakar.
+- **Ne:** Obsidyenin konduğu zeminden 1 blok yüksekte duran oyuncu patlamayı bütünüyle görür: 2 bloktan net hasar ~2,4'ten ~17'ye çıkar (hesap), ama `Mover.around` yüksekliğe bakmıyor. Bot hedefle aynı kottaki ya da 1–2 blok alçaktaki yönlere artı, yüksektekilere eksi puan verir; yüksekte kaldıysa 40 tick içinde iner. Kolay bakmaz, orta yarım ağırlıkla bakar.
 - **Neden:** Oyuncu konum üstünlüğünü ve krater kenarında yakalanmamayı öğrenir.
 - **Kabul testi:** ±2 blok basamaklı arenada zor–zor 10 düello, özellik yalnız birinde açık: açık olan, hedef 6 bloktan yakınken sürenin en çok %20'sinde ondan en az 1 blok yüksektedir ve en az %10 az ham hasar alır (tahmin).
 
