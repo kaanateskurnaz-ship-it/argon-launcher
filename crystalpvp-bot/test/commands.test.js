@@ -3,12 +3,18 @@
 const { describe, after } = require('node:test')
 const assert = require('node:assert/strict')
 const { closeSession, sleep, until } = require('./lib/session')
-const { scenario, owned } = require('./lib/scene')
+const { scenario } = require('./lib/scene')
 const { commandLikeVanilla } = require('./lib/players')
 
 after(closeSession)
 
 const owner = slot => `Sahip${slot}`
+
+/** Sahibi belli bir bot; sahne kurulmadan adı bilinmediği için sahip listesi canlı bir dizidir. */
+function owned (options = {}) {
+  const owners = []
+  return { ...options, bot: { owners, ...options.bot }, build: async arena => { owners.push(owner(arena.slot)) } }
+}
 
 describe('komutlar', { concurrency: true }, () => {
   scenario('sahibinin komutlarını dinler', owned({ dummyTotems: 20 }), async ({ join, arena, crystal, dummy, referee, events, names }) => {

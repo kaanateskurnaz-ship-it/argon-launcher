@@ -11,13 +11,7 @@ async function joinPlayer (server, username) {
   const bot = mineflayer.createBot({
     host: server.host, port: server.port, username, auth: 'offline', version: VERSION, viewDistance: 4, checkTimeoutInterval: 60_000
   })
-  let leaving = false
-  const quit = () => {
-    // kapanan bağlantıyı yeniden kapatmak süreci 30 saniye ayakta tutar
-    if (!leaving && !bot._client.ended) bot.quit()
-    leaving = true
-  }
-  const player = { bot, username, damage: 0, deaths: 0, pops: 0, lastHurt: 0, quit }
+  const player = { bot, username, damage: 0, deaths: 0, pops: 0, lastHurt: 0, quit: () => bot.quit() }
   let health = 20
   bot.on('health', () => {
     if (bot.health < health) {
@@ -48,7 +42,7 @@ async function joinPlayer (server, username) {
 const ARMOR = [
   ['armor.head', `netherite_helmet[enchantments={${PROTECTION}}]`],
   ['armor.chest', `netherite_chestplate[enchantments={${PROTECTION}}]`],
-  ['armor.legs', `netherite_leggings[enchantments={blast_protection:4,${TOOL}}]`],
+  ['armor.legs', `netherite_leggings[enchantments={${PROTECTION}}]`],
   ['armor.feet', `netherite_boots[enchantments={${PROTECTION},feather_falling:4}]`]
 ]
 const HOTBAR = [

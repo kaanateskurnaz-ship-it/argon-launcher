@@ -4,7 +4,6 @@ const mineflayer = require('mineflayer')
 const { Brain } = require('./brain')
 const { SKILLS, skillName } = require('./skill')
 const { kitCommands } = require('./kit')
-const { Rounds } = require('./rounds')
 const { runCommand, parseLine } = require('./commands')
 
 /** Yeniden bağlanmadan önceki bekleme (ms); her başarısız denemede iki katına çıkar. */
@@ -27,7 +26,6 @@ class CrystalBot extends EventEmitter {
   #timer = null
   #closing = false
   #logged = new Set()
-  #rounds
 
   constructor (options) {
     super()
@@ -47,15 +45,11 @@ class CrystalBot extends EventEmitter {
       pearlsThrown: 0,
       totemsUsed: 0,
       deaths: 0,
-      /** Son !baslat'tan beri alınan ve verilen turlar. */
-      wins: 0,
-      losses: 0,
       ticks: 0,
       /** Düşünmeye giden toplam süre; ortalaması thinkMs / ticks. */
       thinkMs: 0,
       maxThinkMs: 0
     }
-    this.#rounds = new Rounds(this.stats, (name, text) => this.bot?.whisper(name, text), name => this.#equip(name))
     this.#connect()
   }
 
@@ -70,9 +64,8 @@ class CrystalBot extends EventEmitter {
     return level !== null
   }
 
-  /** Bu oyuncuyla, isim verilmezse hep en yakın oyuncuyla dövüşür; skor sıfırdan başlar. */
+  /** Bu oyuncuyla, isim verilmezse hep en yakın oyuncuyla dövüşür. */
   fight (name = null) {
-    this.#rounds.reset()
     this.#order.opponent = name
     this.#order.fighting = true
     this.#order.paused = false
@@ -82,9 +75,7 @@ class CrystalBot extends EventEmitter {
     this.#order.paused = true
   }
 
-  /** Durduysa sürdürür, tur arası molayı da bitirir. */
   resume () {
-    this.#rounds.resume()
     this.#order.paused = false
   }
 
@@ -103,21 +94,16 @@ class CrystalBot extends EventEmitter {
    */
   kit (...others) {
     const { bot } = this
-    for (const name of others) this.#rounds.wantsKit(name)
     if (this.#itemCommand) {
       bot.chat(`/clear ${bot.username}`)
-      for (const name of [bot.username, ...others]) this.#equip(name)
+      for (const name of [bot.username, ...others]) {
+        for (const command of kitCommands(name)) bot.chat(`/${command.replace(/^item/, this.#itemCommand)}`)
+      }
       return 'item'
     }
     if (!this.#options.kitCommand) return 'none'
     bot.chat(this.#options.kitCommand)
     return 'command'
-  }
-
-  /** Oyuncuya kit takar; operatör değilse bir şey yapmaz. */
-  #equip (name) {
-    if (!this.#itemCommand) return
-    for (const command of kitCommands(name)) this.bot.chat(`/${command.replace(/^item/, this.#itemCommand)}`)
   }
 
   #log (text) {
@@ -187,7 +173,6 @@ class CrystalBot extends EventEmitter {
       features,
       stats,
       order: this.#order,
-      rounds: this.#rounds,
       get skill () { return SKILLS[crystal.#level] }
     })
     let ready = false
@@ -215,7 +200,6 @@ class CrystalBot extends EventEmitter {
       dead = true
       if (!ready) return
       stats.deaths++
-      if (this.#order.fighting && !this.#order.paused) this.#guard('tur', () => this.#rounds.died())
       this.emit('death')
     })
     bot.on('spawn', () => {

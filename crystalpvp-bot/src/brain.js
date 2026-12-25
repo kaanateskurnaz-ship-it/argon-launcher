@@ -32,8 +32,6 @@ const MAX_FLIGHT = 50
 const QUIET = 10
 const WEAKNESS = 17
 const EYE = 1.62
-/** Canı bundan azken küçük kazançlar yemeği geciktirmez. */
-const LOW = 8
 /** Nişangâhı kesmeyen, blok koymaya engel olmayan varlıklar. */
 const LOOSE = /^(item|experience_orb|arrow|spectral_arrow|trident|ender_pearl|snowball|egg|experience_bottle|.*potion|firework_rocket|eye_of_ender|area_effect_cloud|lightning_bolt|marker|.*_display|fishing_bobber|llama_spit|evoker_fangs)$/
 
@@ -41,7 +39,7 @@ const keyOf = (x, y, z) => `${x},${y},${z}`
 
 /** Botun her tick çalışan karar döngüsü: gör, seç, nişan al, tıkla, yürü. */
 class Brain {
-  /** @param self { skill, features, stats, order, rounds } order: { fighting, paused, opponent } */
+  /** @param self { skill, features, stats, order } order: { fighting, paused, opponent } */
   constructor (bot, self) {
     this.bot = bot
     this.self = self
@@ -83,7 +81,7 @@ class Brain {
 
   #listen () {
     const { bot } = this
-    const { stats, rounds } = this.self
+    const { stats } = this.self
     // tablo kurmak uzun sürer; ilk tick'e kalmasın
     bot.once('chunkColumnLoad', corner => BlockTable.of(bot.registry, bot.world.getBlock(corner).constructor))
     bot.on('entitySpawn', entity => {
@@ -108,32 +106,19 @@ class Brain {
       }
     })
     bot._client.on('damage_event', ({ entityId, sourceCauseId, sourceTypeId }) => {
-      const type = this.fighters.damageTypes[sourceTypeId]
-      if (entityId === bot.entity.id) this.#hurtBy(sourceCauseId - 1, type)
-      else if (sourceCauseId - 1 === bot.entity.id && type === 'player_attack') stats.meleeHits++
+      if (entityId !== bot.entity.id && sourceCauseId - 1 === bot.entity.id && this.fighters.damageTypes[sourceTypeId] === 'player_attack') stats.meleeHits++
     })
     // Mineflayer 26.1'in hız biçimini yanlış ölçekler, bot hiç savrulmazdı
     bot._client.on('entity_velocity', ({ entityId, velocity }) => {
       if (entityId === bot.entity?.id) bot.entity.velocity.set(velocity.x, velocity.y, velocity.z)
     })
-    bot.on('entityDead', entity => {
-      // ölen rakibin dirileceği yer bilinmez
-      this.lost = null
-      if (entity !== bot.entity) rounds.fell(entity)
-    })
+    // ölen rakibin dirileceği yer bilinmez
+    bot.on('entityDead', () => { this.lost = null })
     bot._client.on('entity_status', ({ entityId, entityStatus }) => {
       if (entityStatus !== 9 || entityId !== bot.entity.id) return
       if (this.hands.eating) stats.applesEaten++
       this.hands.eating = 0
     })
-  }
-
-  /** Vuran, dövüşebileceği bir oyuncuysa mola biter. */
-  #hurtBy (id, type) {
-    // oyun anchor'ı kimin patlattığını söylemez
-    const { username } = this.bot.entities[id] ?? (type === 'bad_respawn_point' && this.#findFoe()?.entity) ?? {}
-    const { fighting, opponent } = this.self.order
-    if (fighting && username && username !== this.bot.username && (!opponent || opponent.toLowerCase() === username.toLowerCase())) this.self.rounds.hit(username)
   }
 
   /** Gözden kaybolan rakibi son görüldüğü yerde arar; aranacak yer yoksa false. */
@@ -177,9 +162,8 @@ class Brain {
     this.#readSpeed()
 
     const eye = { x: bot.entity.position.x, y: bot.entity.position.y + EYE, z: bot.entity.position.z }
-    self.rounds.tick(bot)
     const foe = self.order.fighting ? this.#findFoe() : null
-    if (!foe || self.order.paused || self.rounds.waits(foe.entity.username)) {
+    if (!foe || self.order.paused) {
       if (this.mover.escape()) return
       if (foe) this.aim.at(eye, this.#faceOf(foe), self.skill)
       if (!foe && this.#search(eye)) return
@@ -212,23 +196,15 @@ class Brain {
     for (const [key, until] of this.avoided) if (this.ticks > until) this.avoided.delete(key)
   }
 
-  /** En yakın rakip; molada olanı ancak başkası yoksa döndürür. */
   #findFoe () {
     const { bot } = this
-    const { order, rounds } = this.self
-    const wanted = order.opponent?.toLowerCase()
+    const wanted = this.self.order.opponent?.toLowerCase()
     let nearest = null
-    let nearestRank = Infinity
     for (const { entity, username, gamemode } of Object.values(bot.players)) {
       if (!entity || entity === bot.entity || gamemode === 1 || gamemode === 3) continue
       if (wanted && username.toLowerCase() !== wanted) continue
-      const far = distance(entity.position, bot.entity.position)
-      if (entity.metadata[9] <= 0 || far > SIGHT) continue
-      const rank = far + (rounds.waits(username) ? SIGHT : 0)
-      if (rank < nearestRank) {
-        nearest = entity
-        nearestRank = rank
-      }
+      if (entity.metadata[9] <= 0 || distanceSq(entity.position, bot.entity.position) > SIGHT ** 2) continue
+      if (!nearest || distanceSq(entity.position, bot.entity.position) < distanceSq(nearest.position, bot.entity.position)) nearest = entity
     }
     return nearest && this.fighters.of(nearest)
   }
@@ -266,11 +242,11 @@ class Brain {
   #fight (foe) {
     const { bot, hands, mover, self } = this
     const { skill, features } = self
-    self.rounds.fights(foe.entity.username)
     if (--this.anchorMoodTimer <= 0) {
       this.anchorMoodTimer = 40 + Math.floor(Math.random() * 40)
       this.anchorMood = Math.random() < skill.anchorChance
     }
+    const totem = hands.protected
     const tactics = new Tactics({
       view: this.view,
       clicker: this.clicker,
@@ -283,7 +259,7 @@ class Brain {
       bodies: this.bodies,
       spent: this.avoided,
       ping: this.predictor.ping,
-      trade: skill.trade && hands.protected && hands.totems > 1 && !foe.idle
+      protected: totem
     })
     // altına blok koymak için zıpladıysa önce onu bitirsin
     const rising = mover.building() !== null && !bot.entity.onGround
@@ -311,18 +287,17 @@ class Brain {
       this.ignoreTicks = IGNORE
     }
     const stalled = this.ignoreTicks > 0
-    const hungry = this.#wantsApple(foe, far)
-    if (stalled || hands.eating || (option && this.#shouldSkip(option, hungry))) option = null
+    if (stalled || hands.eating) option = null
 
     let clicked = false
     let block
     let pitch
     if (hands.eating) {
       this.aim.at(this.clicker.eye, this.#faceOf(foe), skill)
-    } else if (option) {
+    } else if (option && (!this.retreating || option.score > 6 || option.kind === 'break')) {
       clicked = this.#perform(option)
       if (clicked) this.waitTicks = 0
-    } else if (hungry && this.clickTimer === 0 && hands.hold('apple')) {
+    } else if (this.#wantsApple(foe, far) && this.clickTimer === 0 && hands.hold('apple')) {
       this.#eat()
     } else if ((block = mover.digging())) {
       this.#dig(block)
@@ -355,7 +330,7 @@ class Brain {
     const { health } = this.me
     if (!this.self.features.apple || !this.hands.has('apple')) return false
     const spare = this.hands.totems > 0
-    if (spare ? health < LOW && this.quietTicks >= QUIET && !foe.idle : health < 14) return true
+    if (spare ? health < 8 && this.quietTicks >= QUIET && !foe.idle : health < 14) return true
     // emilim kalpleri çabuk gider; dönmek için gerçek can da dolmalı
     return this.retreating && (spare ? health : this.bot.health) < 14
   }
@@ -490,20 +465,9 @@ class Brain {
     return (foe.idle && this.me.health < 14) || (this.quietTicks >= QUIET && food <= 6)
   }
 
-  /** Yemekten önce gelen iş: rakibi öldürür ya da tek tıkla çok can götürür. */
-  #isUrgent ({ kind, score, kills }) {
-    return kills || (score > 6 && (kind === 'break' || kind === 'blow'))
-  }
-
-  /** Canını toplaması gerekirken ufak ya da uzun işlere dalmaz; yemeye yer ararken yolundaki crystal'ı yine patlatır. */
-  #shouldSkip (option, hungry) {
-    if (!this.retreating && !(hungry && this.me.health < LOW)) return false
-    return !this.#isUrgent(option) && (hungry || option.kind !== 'break')
-  }
-
   /** Yanıyorsa ya da totemi varken iyi bir fırsat çıktıysa yemeği bırakır. */
   #shouldStopEating (option) {
-    return this.#inHazard() || (option !== null && (option.kills || this.hands.totems > 0) && this.#isUrgent(option))
+    return this.#inHazard() || (option !== null && this.hands.totems > 0 && (option.score > 6 || option.kind === 'break'))
   }
 
   #inHazard () {

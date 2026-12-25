@@ -1,13 +1,12 @@
 'use strict'
 
+const PROTECTION = 'protection:4,unbreaking:3,mending:1'
 const TOOL = 'unbreaking:3,mending:1'
-const PROTECTION = `protection:4,${TOOL}`
 /** /item'ın yuva adı → eşya. Hızlı çubuğun sırası botun da beklediği sıradır. */
 const EQUIPMENT = {
   'armor.head': `netherite_helmet[enchantments={${PROTECTION}}]`,
   'armor.chest': `netherite_chestplate[enchantments={${PROTECTION}}]`,
-  // patlama savurması %60 azalır, korumaların toplamı da tavana (20) ulaşır
-  'armor.legs': `netherite_leggings[enchantments={blast_protection:4,${TOOL}}]`,
+  'armor.legs': `netherite_leggings[enchantments={${PROTECTION}}]`,
   'armor.feet': `netherite_boots[enchantments={${PROTECTION},feather_falling:4}]`,
   'hotbar.0': `netherite_sword[enchantments={sharpness:5,${TOOL}}]`,
   'hotbar.1': 'end_crystal 64',

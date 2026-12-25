@@ -26,10 +26,9 @@ const crystalBox = center => bodyBox(center, 2, 2)
 /** O tick'te yapılabilecek saldırıları bulur, verilen/alınan hasara göre puanlar. */
 class Tactics {
   /**
-   * @param scene { view, clicker, fighters, skill, me, foe, crystals, bodies, spent, ping, trade }
+   * @param scene { view, clicker, fighters, skill, me, foe, crystals, bodies, spent, ping, protected }
    *   crystals: vurulabilecek end crystal'lar [{ entity, center, box, ready }];
-   *   bodies: yer kaplayan varlıklar [{ entity, box, solid }]; spent: şimdilik denenmeyecek obsidyenler;
-   *   trade: rakibin canına karşılık kendi totemi verilebilir
+   *   bodies: yer kaplayan varlıklar [{ entity, box, solid }]; spent: şimdilik denenmeyecek obsidyenler
    */
   constructor (scene) {
     Object.assign(this, scene)
@@ -52,7 +51,7 @@ class Tactics {
   }
 
   /**
-   * Şu an tıklanabilecek en kazançlı iş: { kind, score, kills, entity, pos, click, aim }; yoksa null.
+   * Şu an tıklanabilecek en kazançlı iş: { kind, score, entity, pos, click, aim }; yoksa null.
    * @param can yapılabilen işler { break, crystal, base, anchor, charge, blow, douse, melee }
    */
   best (can) {
@@ -158,7 +157,6 @@ class Tactics {
   }
 
   #add (candidate, gain, cost) {
-    candidate.kills = gain >= this.foeHealth && !this.foe.hasTotem
     candidate.score = this.#value(gain, cost) * 0.9 ** (CLICKS[candidate.kind] - 1)
     if (candidate.score >= MIN_SCORE) this.candidates.push(candidate)
   }
@@ -174,14 +172,14 @@ class Tactics {
     return candidates.splice(top, 1)[0]
   }
 
-  /** Rakibin kaybı eksi kendi kaybım. Kendi totemini ancak izin varsa ve rakibi gerçekten öldürecekse harcar. */
+  /** Rakibin kaybı eksi kendi kaybım. Kendi totemini ancak rakibi gerçekten öldürecekse harcar. */
   #value (gain, cost) {
     const lethal = gain >= this.foeHealth
     const kill = lethal && !this.foe.hasTotem
     const value = Math.min(gain, this.foeHealth) + (kill ? 10 : lethal ? 6 : 0)
     // canı azaldıkça kaybedeceği her can daha değerli
-    if (cost === 0 || cost < this.myHealth - this.skill.reserve) return value - this.skill.selfWeight * cost * (1 + cost / this.myHealth)
-    return this.trade && kill && gain > this.foeHealth + KILL_MARGIN ? value - this.skill.selfWeight * (this.myHealth + 12) : -Infinity
+    if (cost < this.myHealth - DEATH_MARGIN) return value - this.skill.selfWeight * cost * (1 + cost / this.myHealth)
+    return this.protected && kill && gain > this.foeHealth + KILL_MARGIN ? value - this.skill.selfWeight * (this.myHealth + 12) : -Infinity
   }
 
   /** Rakibin kaybı, şimdiye dek hesabın ne kadar tuttuğuna göre. */
@@ -225,13 +223,13 @@ class Tactics {
 
   /** Adayın şu an tıklanabilecek noktasını bulur; yoksa null. */
   #reach (candidate) {
-    const { kind, score, kills, entity, box, x, y, z } = candidate
+    const { kind, score, entity, box, x, y, z } = candidate
     if (entity) {
       const aim = this.clicker.body(entity, box)
-      return aim && { kind, score, kills, entity, aim }
+      return aim && { kind, score, entity, aim }
     }
     const click = this.#surface(kind, x, y, z)
-    return click && { kind, score, kills, pos: { x, y, z }, click, aim: click.point }
+    return click && { kind, score, pos: { x, y, z }, click, aim: click.point }
   }
 
   #surface (kind, x, y, z) {
