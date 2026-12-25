@@ -107,6 +107,52 @@ async function createScene ({
 
 const place = ({ x, y, z }) => `(${num(x)}; ${num(y)}; ${num(z)})`
 
+/**
+ * İki bot karşı karşıya, 20'şer totemle. Biri ölünce ikisi de tam kitle yerine döner: kitsiz dirilen dövüşemez,
+ * dövüş kaydıysa rakibini göremez bile.
+ */
+async function createDuel (skillA, skillB, options) {
+  const scene = await createScene({ skill: skillA, dummy: false, ...options })
+  const { server, cmd, arena, names } = scene
+  const other = `Rakip${arena.slot}`
+  const rival = startBot(server, { username: other, skill: skillB })
+  scene.extras.push({ quit: () => rival.crystal.quit() })
+  const bots = [{ name: skillA, ...scene }, { name: skillB, ...rival }]
+  const refill = () => cmd.all([names.bot, other].flatMap(name => [...reset(name), ...fullKit(name, 20)]))
+  const newRound = async () => {
+    await refill()
+    await arena.tp(names.bot, 0.5, 0, 5.5, 180)
+    await arena.tp(other, 0.5, 0, -5.5, 0)
+  }
+  try {
+    await until(() => rival.events.ready, 15_000, 'rakip bot hazır olmadı')
+    await arena.respawnAt(other, 0.5, 0, -5.5)
+    await newRound()
+    await until(() => scene.crystal.bot.players[other]?.entity, 5000, 'botlar birbirini görmedi')
+    await sleep(300)
+  } catch (e) {
+    await scene.close()
+    throw e
+  }
+  let over = false
+  for (const { crystal } of bots) {
+    crystal.on('death', async () => {
+      await until(() => over || crystal.bot?.health > 0, 5000, 'ölen bot dirilmedi')
+      if (!over) await newRound()
+    })
+  }
+  const start = () => {
+    for (const { referee } of bots) referee.reset()
+    scene.crystal.fight(other)
+    rival.crystal.fight(names.bot)
+  }
+  const close = () => {
+    over = true
+    return scene.close()
+  }
+  return { bots, start, refill, close }
+}
+
 /** Sahnesi hazır test. Kalırsa hata metnine botun, kuklanın ve hakemin durumu eklenir. */
 function scenario (name, options, run) {
   const { timeout = 60_000, ...setup } = options
@@ -116,6 +162,7 @@ function scenario (name, options, run) {
       await run(scene, t)
       const errors = caughtErrors(scene.logs)
       if (errors.length) throw new Error(`bot ${errors.length} istisna yuttu: ${errors[0].split('\n').slice(0, 3).join(' ')}`)
+      if (scene.referee.violations.length) throw new Error('bot insan sınırını aştı')
     } catch (e) {
       e.message += `\n${scene.describe()}`
       throw e
@@ -125,4 +172,4 @@ function scenario (name, options, run) {
   })
 }
 
-module.exports = { scenario, createScene, startBot, caughtErrors, num }
+module.exports = { scenario, createScene, createDuel, startBot, caughtErrors, num }

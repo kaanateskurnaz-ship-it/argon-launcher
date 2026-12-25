@@ -37,6 +37,7 @@ function readSettings () {
   } catch (error) {
     fail(`ayarlar.json okunamadı, virgülleri ve tırnakları kontrol et: ${error.message}`)
   }
+  if (settings === null || typeof settings !== 'object' || Array.isArray(settings)) fail('ayarlar.json { ile başlayıp } ile biten bir ayar listesi olmalı; ayarlar.ornek.json dosyasına bak.')
   const sample = JSON.parse(fs.readFileSync(SAMPLE, 'utf8'))
   const options = {}
   for (const [name, [option, valid, rule]] of Object.entries(FIELDS)) {

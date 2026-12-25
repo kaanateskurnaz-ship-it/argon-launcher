@@ -1,10 +1,10 @@
 'use strict'
-// AĞIRLIK 6
+// AĞIRLIK 7
 const { describe, after } = require('node:test')
 const assert = require('node:assert/strict')
 const { closeSession, sleep, until } = require('./lib/session')
 const { scenario } = require('./lib/scene')
-const { replace, ARMOR, HOTBAR } = require('./lib/players')
+const { armorKit, replace, ARMOR, HOTBAR } = require('./lib/players')
 
 after(closeSession)
 
@@ -36,7 +36,9 @@ async function usesKit ({ cmd, crystal, dummy, names }) {
 describe('çanta', { concurrency: true }, () => {
   scenario('karışık çantayı düzenler, zırhını giyer, dövüşür', { kit: mixed, dummyTotems: 20 }, usesKit)
 
-  scenario('dolu çantayla da kitini kullanır, eşya düşürmez', { kit: packed, dummyTotems: 20 }, async scene => {
+  // kukla ölürse kendi kiti de yere saçılır; ölmeyecek kadar canı olsun
+  const sturdy = name => [...armorKit(name), `attribute ${name} max_health base set 1000`, `effect give ${name} instant_health 1 20`]
+  scenario('dolu çantayla da kitini kullanır, eşya düşürmez', { kit: packed, dummyKit: sturdy }, async scene => {
     await usesKit(scene)
     const { arena, cmd } = scene
     const dropped = await cmd(`execute if entity @e[type=item,x=${arena.x},y=${arena.y},z=${arena.z},distance=..40,nbt=!{Item:{id:"minecraft:stone"}},nbt=!{Item:{id:"minecraft:dirt"}},nbt=!{Item:{id:"minecraft:cobblestone"}}]`)

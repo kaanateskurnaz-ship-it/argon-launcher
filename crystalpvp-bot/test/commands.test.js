@@ -1,9 +1,10 @@
 'use strict'
-// AĞIRLIK 3
+// AĞIRLIK 16
 const { describe, after } = require('node:test')
 const assert = require('node:assert/strict')
 const { closeSession, sleep, until } = require('./lib/session')
 const { scenario } = require('./lib/scene')
+const { commandLikeVanilla } = require('./lib/players')
 
 after(closeSession)
 
@@ -26,7 +27,7 @@ describe('komutlar', { concurrency: true }, () => {
     assert.equal(crystal.skill, 'zor', 'olmayan seviye kabul edildi')
     referee.setSkill('zor')
 
-    chief.chat(`/msg ${names.bot} !baslat ${names.dummy}`)
+    commandLikeVanilla(chief, `msg ${names.bot} !baslat ${names.dummy}`)
     await until(() => dummy.damage > 0, 15_000, '/msg ile !baslat çalışmadı')
 
     chief.chat('!dur')
@@ -44,6 +45,13 @@ describe('komutlar', { concurrency: true }, () => {
     assert.equal(events.ready, 1, '!cik sonrası geri geldi')
   })
 
+  scenario('imzasız gelen /msg de dinlenir', owned(), async ({ join, arena, crystal, names }) => {
+    const { bot: chief } = await join(owner(arena.slot))
+    // imzaları söken sunucularda sahibin fısıltısı böyle görünür
+    chief.chat(`/msg ${names.bot} !seviye zor`)
+    await until(() => crystal.skill === 'zor', 3000, 'imzasız /msg işlenmedi')
+  })
+
   scenario('sahibi olmayan komut veremez', owned(), async ({ join, arena, crystal, referee, dummy, events, names }) => {
     const { bot: stranger } = await join(`Yabanci${arena.slot}`)
     const chief = owner(arena.slot)
@@ -58,6 +66,7 @@ describe('komutlar', { concurrency: true }, () => {
       // vanilla hızlı yazanı atar
       await sleep(350)
     }
+    commandLikeVanilla(stranger, `msg ${names.bot} !seviye usta`)
     await sleep(1000)
     assert.equal(crystal.skill, 'orta', 'yabancı seviyeyi değiştirdi')
     assert.equal(referee.clicks, 0, 'yabancı dövüş başlattı')

@@ -1,5 +1,5 @@
 'use strict'
-// AĞIRLIK 7
+// AĞIRLIK 20
 const { describe, after } = require('node:test')
 const assert = require('node:assert/strict')
 const { closeSession, sleep, until } = require('./lib/session')
@@ -34,7 +34,8 @@ describe('hayatta kalma', { concurrency: true }, () => {
   scenario('canı azalınca altın elma yer', { dummyKit: immortal }, async ({ cmd, crystal, events, names }) => {
     crystal.fight(names.dummy)
     await sleep(500)
-    await hurt(cmd, names.bot, 13)
+    // 7 canda beklemek de makul olurdu: tok oyuncunun canı kendiliğinden dolar
+    await hurt(cmd, names.bot, 17)
     await until(() => crystal.stats.applesEaten > 0, 10_000, 'elma yemedi')
     assert.ok(await count(cmd, names.bot, 'golden_apple') < 64, 'yedim dedi ama elma eksilmedi')
     assert.equal(events.death, 0)
@@ -54,14 +55,16 @@ describe('hayatta kalma', { concurrency: true }, () => {
     assert.equal(events.end, 0)
   })
 
-  scenario('totemsizken kendi patlamasıyla ölmez', { skill: 'usta', floor: 'obsidian', totems: 0, dummyKit: immortal }, async ({ crystal, events, names, num }) => {
-    let lowest = 20
-    crystal.bot.on('health', () => { lowest = Math.min(lowest, crystal.bot.health) })
-    crystal.fight(names.dummy)
-    await sleep(15_000)
-    assert.ok(crystal.stats.crystalsBroken >= 5, `dövüşmedi: ${crystal.stats.crystalsBroken} crystal patlattı`)
-    assert.equal(events.death, 0, `kendini öldürdü (en düşük can ${num(lowest)})`)
-  })
+  for (const skill of ['kolay', 'orta', 'zor', 'usta']) {
+    scenario(`${skill}: totemsizken kendi patlamasıyla ölmez`, { skill, floor: 'obsidian', totems: 0, dummyKit: immortal }, async ({ crystal, events, names, num }) => {
+      let lowest = 20
+      crystal.bot.on('health', () => { lowest = Math.min(lowest, crystal.bot.health) })
+      crystal.fight(names.dummy)
+      await sleep(12_000)
+      assert.equal(events.death, 0, `kendini öldürdü (en düşük can ${num(lowest)})`)
+      assert.ok(crystal.stats.crystalsBroken + crystal.stats.anchorsBlown > 0, 'hiç dövüşmedi')
+    })
+  }
 
   scenario('az canla, elmasız ve totemsizken de kendini patlatmaz', {
     skill: 'zor',

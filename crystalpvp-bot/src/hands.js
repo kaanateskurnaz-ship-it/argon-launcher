@@ -5,9 +5,9 @@ const HOTBAR = 36
 const BAG = 9
 /** Sol eli işaret eden takas tuşu (F). */
 const OFF_HAND_KEY = 40
-/** Kılıcın tam güce dolması 12,5 tick; vuruş %90'ından sonra tam sayılır. */
-const SWORD_CHARGE = 11
-const AXE_CHARGE = 18
+/** Vuruşun tam sayıldığı (%90) doluluk, tick; kılıç 12,5 tick'te dolar. Yumruk ve ötekiler 5. */
+const CHARGES = [['_sword', 11], ['_axe', 18], ['_pickaxe', 15], ['_shovel', 18], ['trident', 16]]
+const FIST_CHARGE = 5
 const EAT_TICKS = 32
 
 const TIERS = ['wooden', 'golden', 'stone', 'copper', 'iron', 'diamond', 'netherite']
@@ -71,10 +71,16 @@ class Hands {
     return this.hasTotemInOffHand || this.held?.name === 'totem_of_undying'
   }
 
-  /** Eldeki silahın vuruşu tam güçte mi. */
+  /** Sol eldeki dahil kalan totem. */
+  get totems () {
+    return this.#slots.slice(BAG).filter(item => item?.name === 'totem_of_undying').length
+  }
+
+  /** Eldekinin vuruşu tam güçte mi. Silahı varken başka şeyle vurmaz. */
   get armed () {
     const name = this.held?.name ?? ''
-    return (name.endsWith('_sword') && this.charge >= SWORD_CHARGE) || (name.endsWith('_axe') && this.charge >= AXE_CHARGE)
+    const [, ticks] = CHARGES.find(([suffix]) => name.endsWith(suffix)) ?? ['', FIST_CHARGE]
+    return this.charge >= ticks && (/_(sword|axe)$/.test(name) || !this.has('weapon'))
   }
 
   /** @param pace iki çanta işi arasındaki tick */
@@ -226,6 +232,12 @@ class Hands {
     if (!held) return
     if (held.count > 1) held.count--
     else this.bot.inventory.updateSlot(held.slot, null)
+  }
+
+  /** Yarım kalan yemeği bırakır (tuşu bırakmak tık sayılmaz). */
+  stopEating () {
+    this.bot._client.write('block_dig', { status: 5, location: { x: 0, y: 0, z: 0 }, face: 0, sequence: 0 })
+    this.eating = 0
   }
 
   ready (name) {

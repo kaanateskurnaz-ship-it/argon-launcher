@@ -1,5 +1,5 @@
 'use strict'
-const { bodyBox, grown, overlap, distance, distanceSq, wrap, anglesTo, clamp } = require('./geometry')
+const { bodyBox, grown, overlap, cube, distance, distanceSq, wrap, anglesTo, clamp } = require('./geometry')
 const { BlockTable, BlockView } = require('./blocks')
 const { Predictor } = require('./predict')
 const { Fighters } = require('./fighters')
@@ -14,6 +14,8 @@ const { Tactics, crystalBox } = require('./tactics')
 const SIGHT = 64
 const FIGHT_DISTANCE = 3
 const SAFE_DISTANCE = 9
+/** Gözden kaybolan rakip bu kadar tick aranır. */
+const SEARCH = 400
 /** Dövüşü ilgilendiren varlıklar bu uzaklıkta aranır. */
 const NEARBY = 14
 /** Patlayan crystal bu uzaklıktaki öteki crystal'ları patlatmadan yok eder. */
@@ -22,6 +24,12 @@ const BLAST_REACH = 12
 const MAX_WAIT = 40
 const IGNORE = 80
 const PEARL_PAUSE = 100
+/** Bundan uzaktaki rakip bot yemek yerken vuramaz. */
+const SAFE_TO_EAT = 6.5
+/** Bu kadar tick kaçıp uzaklaşamadıysa olduğu yerde yer. */
+const MAX_FLIGHT = 50
+/** Yapacak iş çıkmadan geçmesi gereken süre: iki patlama arasındaki boşlukta yemeye başlamasın. */
+const QUIET = 10
 const WEAKNESS = 17
 const EYE = 1.62
 /** Nişangâhı kesmeyen, blok koymaya engel olmayan varlıklar. */
@@ -45,6 +53,8 @@ class Brain {
     this.anchorMoodTimer = 0
     this.anchorMood = false
     this.retreating = false
+    this.fleeTicks = 0
+    this.quietTicks = 0
     /** Görülen crystal'lar: varlık numarası → { entity, seen, mine, hitAt } */
     this.crystals = new Map()
     /** Konmuş ama henüz görünmemiş crystal'lar: obsidyenin yeri → son bekleme tick'i */
@@ -52,6 +62,8 @@ class Brain {
     /** Crystal'ı kabul etmeyen yerler: obsidyenin yeri → yeniden denenecek tick */
     this.avoided = new Map()
     this.blown = null
+    /** Rakibin son görüldüğü yer. */
+    this.lost = null
     this.predictor = new Predictor(bot, (entry, accepted) => this.#onAnswer(entry, accepted))
     this.fighters = new Fighters(bot)
     this.hands = new Hands(bot, self.features)
@@ -100,11 +112,25 @@ class Brain {
     bot._client.on('entity_velocity', ({ entityId, velocity }) => {
       if (entityId === bot.entity?.id) bot.entity.velocity.set(velocity.x, velocity.y, velocity.z)
     })
+    // ölen rakibin dirileceği yer bilinmez
+    bot.on('entityDead', () => { this.lost = null })
     bot._client.on('entity_status', ({ entityId, entityStatus }) => {
       if (entityStatus !== 9 || entityId !== bot.entity.id) return
       if (this.hands.eating) stats.applesEaten++
       this.hands.eating = 0
     })
+  }
+
+  /** Gözden kaybolan rakibi son görüldüğü yerde arar; aranacak yer yoksa false. */
+  #search (eye) {
+    if (!this.lost || !this.self.order.fighting || !this.self.features.move) return false
+    if (this.ticks > this.lost.until || distance(this.lost, this.bot.entity.position) < 3) {
+      this.lost = null
+      return false
+    }
+    this.aim.at(eye, { x: this.lost.x, y: this.lost.y + EYE, z: this.lost.z }, this.self.skill)
+    if (!this.self.features.path || !this.mover.approach(this.lost, { build: false, dig: false }, this.aim.pitch)) this.mover.around(this.lost, 0)
+    return true
   }
 
   /** Yerken adımlar beşte bire iner (LocalPlayer.modifyInput). */
@@ -138,10 +164,14 @@ class Brain {
     const eye = { x: bot.entity.position.x, y: bot.entity.position.y + EYE, z: bot.entity.position.z }
     const foe = self.order.fighting ? this.#findFoe() : null
     if (!foe || self.order.paused) {
-      if (!this.mover.escape()) this.mover.rest()
+      if (this.mover.escape()) return
       if (foe) this.aim.at(eye, this.#faceOf(foe), self.skill)
+      if (!foe && this.#search(eye)) return
+      this.mover.rest()
       return
     }
+    const { x, y, z } = foe.position
+    this.lost = { x, y, z, until: this.ticks + SEARCH }
     this.bodies = this.#bodies()
     this.clicker.begin(eye, this.bodies.filter(b => b.solid && b.entity && b.entity !== bot.entity))
     this.bodies = this.bodies.filter(b => !b.leaving)
@@ -231,15 +261,20 @@ class Brain {
       ping: this.predictor.ping,
       protected: totem
     })
-    // yerken tıklayamaz; altına blok koymak için zıpladıysa önce onu bitirsin
+    // altına blok koymak için zıpladıysa önce onu bitirsin
     const rising = mover.building() !== null && !bot.entity.onGround
-    let option = hands.eating || rising ? null : tactics.best(this.#abilities())
-    const danger = tactics.dangerLoss > 3 ? tactics.danger : null
+    let option = rising ? null : tactics.best(this.#abilities())
+    const danger = tactics.threats.length > 0
     const far = distance(foe.position, bot.entity.position)
+    this.quietTicks = option || danger ? 0 : this.quietTicks + 1
 
-    const health = this.me.health
-    const weak = (!totem && health < 14) || health < 7
-    this.retreating = hands.has('apple') && (weak || (this.retreating && health < 14 && !totem))
+    this.retreating = this.#shouldRetreat(foe)
+    this.fleeTicks = this.retreating ? this.fleeTicks + 1 : 0
+    if (hands.eating && this.#shouldStopEating(option)) {
+      hands.stopEating()
+      // vanilla istemci tuşu bıraktığı tick'te tıklamaz
+      this.clickTimer = Math.max(this.clickTimer, 1)
+    }
 
     const free = !this.retreating && !hands.eating
     if (!free) {
@@ -252,7 +287,7 @@ class Brain {
       this.ignoreTicks = IGNORE
     }
     const stalled = this.ignoreTicks > 0
-    if (stalled) option = null
+    if (stalled || hands.eating) option = null
 
     let clicked = false
     let block
@@ -262,13 +297,13 @@ class Brain {
     } else if (option && (!this.retreating || option.score > 6 || option.kind === 'break')) {
       clicked = this.#perform(option)
       if (clicked) this.waitTicks = 0
-    } else if (this.#wantsApple(health) && this.clickTimer === 0 && hands.hold('apple')) {
+    } else if (this.#wantsApple(foe, far) && this.clickTimer === 0 && hands.hold('apple')) {
       this.#eat()
     } else if ((block = mover.digging())) {
       this.#dig(block)
     } else if ((block = mover.building())) {
       this.#raise(block)
-    } else if (!this.retreating && far > 10 && (pitch = this.#pearlPitch(foe)) !== null) {
+    } else if (!this.retreating && (far > 10 || (far > 4.5 && mover.unreachable)) && (pitch = this.#pearlPitch(foe)) !== null) {
       this.#throwPearl(foe, pitch)
     } else {
       this.aim.at(this.clicker.eye, this.#faceOf(foe), skill)
@@ -287,7 +322,17 @@ class Brain {
     } else if (features.path && mover.approach(foe.position, this.#earthworks(), this.aim.pitch)) {
       return
     }
-    mover.around(foe.position, this.retreating ? SAFE_DISTANCE : FIGHT_DISTANCE, danger)
+    mover.around(foe.position, this.retreating ? SAFE_DISTANCE : FIGHT_DISTANCE, tactics.threats)
+  }
+
+  /** Totemi kalmadıysa canı azalınca, kaldıysa ancak canı çok azken ve yapacak iş yokken yemek için uzaklaşır. */
+  #shouldRetreat (foe) {
+    const { health } = this.me
+    if (!this.self.features.apple || !this.hands.has('apple')) return false
+    const spare = this.hands.totems > 0
+    if (spare ? health < 8 && this.quietTicks >= QUIET && !foe.idle : health < 14) return true
+    // emilim kalpleri çabuk gider; dönmek için gerçek can da dolmalı
+    return this.retreating && (spare ? health : this.bot.health) < 14
   }
 
   /** Eldeki eşyaya, izinlere ve boyuta göre denenebilecek işler. */
@@ -300,8 +345,8 @@ class Brain {
     return {
       break: features.crystal,
       crystal: build && features.crystal && hands.has('crystal') && this.placed.size === 0,
-      base: features.obsidian && hands.has('obsidian'),
-      douse: true,
+      base: build && features.obsidian && hands.has('obsidian'),
+      douse: build,
       anchor: anchors && hands.has('anchor'),
       charge: anchors,
       blow: build && explosive,
@@ -395,8 +440,11 @@ class Brain {
 
   #onAnswer ({ pos }, accepted) {
     // hedefin üstüne yürüyen oyuncu da bloğu engeller; bu bir yasak sayılmaz
-    const space = grown([pos.x, pos.y, pos.z, pos.x + 1, pos.y + 1, pos.z + 1], 0.5)
-    if (!accepted && this.bodies?.some(b => b.solid && overlap(b.box, space))) return
+    const blocked = !accepted && this.bodies?.some(({ entity, box, solid }) => {
+      const speed = entity?.type === 'player' ? Math.hypot(this.fighters.of(entity).velocity.x, this.fighters.of(entity).velocity.z) : 0
+      return solid && overlap(grown(box, 0.05 + speed * this.#answerTicks), cube(pos.x, pos.y, pos.z))
+    })
+    if (blocked) return
     this.#answered(accepted)
   }
 
@@ -409,8 +457,22 @@ class Brain {
     }
   }
 
-  #wantsApple (health) {
-    return this.self.features.apple && (health < 14 || this.bot.food <= 6) && this.hands.ready('golden_apple')
+  #wantsApple (foe, far) {
+    const { entity, food } = this.bot
+    if (!this.self.features.apple || !this.hands.ready('golden_apple')) return false
+    if (!(entity.onGround || entity.isInWater) || this.#inHazard()) return false
+    if (this.retreating) return far > SAFE_TO_EAT || this.fleeTicks > MAX_FLIGHT
+    return (foe.idle && this.me.health < 14) || (this.quietTicks >= QUIET && food <= 6)
+  }
+
+  /** Yanıyorsa ya da totemi varken iyi bir fırsat çıktıysa yemeği bırakır. */
+  #shouldStopEating (option) {
+    return this.#inHazard() || (option !== null && this.hands.totems > 0 && (option.score > 6 || option.kind === 'break'))
+  }
+
+  #inHazard () {
+    const { x, y, z } = this.bot.entity.position
+    return this.bot.entity.isInLava || this.view.hazard(Math.floor(x), Math.floor(y + 0.01), Math.floor(z))
   }
 
   #eat () {
@@ -455,7 +517,7 @@ class Brain {
     if (!this.self.features.pearl || this.pearlTimer > 0 || this.clickTimer > 0 || !this.hands.has('pearl') || !this.hands.ready('ender_pearl') || !entity.onGround) return null
     const way = distance(foe.position, entity.position)
     const run = (this.me.velocity.x * (foe.position.x - entity.position.x) + this.me.velocity.z * (foe.position.z - entity.position.z)) / way
-    return pearlPitch(this.clicker.eye, foe.position, clamp(run, -0.3, 0.3))
+    return pearlPitch(this.view, this.clicker.eye, foe.position, clamp(run, -0.3, 0.3))
   }
 
   #throwPearl (foe, pitch) {

@@ -3,7 +3,7 @@
  * Ölçüm düelloları: node test/lab.js <seviye A> <seviye B> [zemin] [maç sayısı]
  * Örnek:            node test/lab.js usta orta stone 5
  * Her bot kendi sürecinde koşar; ikisi de tam kit ve 6 totemle başlar.
- * donma: tıklamadan ve kımıldamadan geçen en uzun süre; takılma: sürecin (olay döngüsünün) durduğu en uzun süre.
+ * donma: tıklamadan, yemeden ve kımıldamadan geçen en uzun süre; takılma: sürecin (olay döngüsünün) durduğu en uzun süre.
  */
 const { openServer, prepareWorld, rconOf, SetupError } = require('./lib/server')
 const { createArena } = require('./lib/arena')

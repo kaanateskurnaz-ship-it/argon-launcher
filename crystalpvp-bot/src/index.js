@@ -187,7 +187,8 @@ class CrystalBot extends EventEmitter {
       stats.maxThinkMs = Math.max(stats.maxThinkMs, spent)
     }
     this.#beforeEachTick(bot, brain, () => {
-      if (dead || bot.health <= 0) return
+      // can bilinmeden başlamaz: ölüyken çıkan oyuncu ölü olarak girer
+      if (dead || !(bot.health > 0)) return
       if (!ready) {
         ready = true
         if (this.#options.autoKit) this.#guard('kit', () => this.kit())
@@ -197,6 +198,7 @@ class CrystalBot extends EventEmitter {
     })
     bot.on('death', () => {
       dead = true
+      if (!ready) return
       stats.deaths++
       this.emit('death')
     })
@@ -243,7 +245,11 @@ class CrystalBot extends EventEmitter {
       const reply = this.#owners.includes(sender?.toLowerCase()) ? runCommand(this, sender, text) : null
       if (reply && this.bot === bot) bot.whisper(sender, reply)
     })
-    bot._client.on('playerChat', ({ sender, plainMessage }) => obey(bot.uuidToUsername[sender], plainMessage ?? ''))
+    bot._client.on('playerChat', ({ sender, plainMessage, senderName, formattedMessage }) => {
+      // imzasız mesajda (profileless_chat) gönderen numarası olmaz, ad ve metin hazır biçimlenmiş gelir
+      if (sender) obey(bot.uuidToUsername[sender], plainMessage ?? '')
+      else this.#guard('sohbet', () => obey(plain(senderName), plain(formattedMessage)))
+    })
     bot.on('messagestr', (text, position) => {
       const line = position === 'system' ? parseLine(text, this.#owners) : null
       if (line) obey(line.sender, line.text)

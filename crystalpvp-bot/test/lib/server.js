@@ -222,7 +222,9 @@ function isFree (port) {
   })
 }
 
-const rconOf = server => connectRcon({ host: server.host, port: server.rconPort, password: server.password })
+const rconOf = server => connectRcon({ host: server.host, port: server.rconPort, password: server.password }).catch(e => {
+  throw new SetupError(`${e.message}\nserver.properties içinde enable-rcon=true, rcon.port ve rcon.password olmalı; testlere RCON=port:şifre ile bildir.`)
+})
 
 /** Testlerin dayandığı dünya kurallarını koyar; düz dünya değilse durur. */
 async function prepareWorld (server) {

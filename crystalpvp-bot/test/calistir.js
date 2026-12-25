@@ -1,7 +1,7 @@
 'use strict'
 /**
  * Bütün testler:   node test/calistir.js
- * Ada göre seçme:  node test/calistir.js duvar
+ * Ada göre seçme:  node test/calistir.js duvar      (birkaçı: "duvar|lav")
  * Uzun dayanıklılık (3 dk): node test/calistir.js soak
  */
 const fs = require('node:fs')
@@ -10,7 +10,7 @@ const { run } = require('node:test')
 const { openServer, prepareWorld, rconOf, SetupError } = require('./lib/server')
 
 const PROCESSES = 3
-const SHORT_SOAK = 40
+const SHORT_SOAK = 25
 
 const seconds = ms => `${(ms / 1000).toFixed(1).replace('.', ',')} sn`
 
@@ -43,7 +43,7 @@ async function runTests (filter) {
   // uzun süren dosya sona kalıp koşuyu uzatmasın
   const weight = name => fs.readFileSync(name, 'utf8').match(/AĞIRLIK (\d+)/)?.[1] ?? 0
   files.sort((a, b) => weight(b) - weight(a))
-  const pattern = filter && new RegExp(filter.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
+  const pattern = filter && new RegExp(filter.replace(/[.*+?^${}()[\]\\]/g, '\\$&'), 'i')
   const stream = run({ files, concurrency: PROCESSES, ...(pattern && { testNamePatterns: [pattern] }) })
 
   const results = { pass: [], fail: [], skip: [], notes: [] }

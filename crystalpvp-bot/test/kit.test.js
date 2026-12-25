@@ -1,5 +1,5 @@
 'use strict'
-// AĞIRLIK 3
+// AĞIRLIK 10
 const { describe, after } = require('node:test')
 const assert = require('node:assert/strict')
 const { closeSession, sleep, until } = require('./lib/session')

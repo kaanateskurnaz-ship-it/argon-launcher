@@ -1,6 +1,6 @@
 'use strict'
 const { FACES, bodyBox, cube, overlap, distanceSq, distanceToBox } = require('./geometry')
-const { AIR, REPLACEABLE, BASE, THIN } = require('./blocks')
+const { AIR, REPLACEABLE, BASE, THIN, LAVA } = require('./blocks')
 const { CRYSTAL, ANCHOR, exposure, rawDamage } = require('./explosions')
 
 /** Bundan düşük kazançlı işe tık harcanmaz. */
@@ -9,8 +9,14 @@ const CLICK_CANDIDATES = 8
 const ENTITY_RANGE = 3
 /** Rakibin çevresinde bakılacak blokların göze uzaklığı (karesi). */
 const SCAN_RANGE = 27
+/** Kendi patlamasının lava ya da uçuruma savurmasının bedeli (can). */
+const FALL_COST = 10
 /** İstemcinin hesabı sunucununkinden bu kadar sapabilir; ölüm kararı buna güvenmesin. */
-const DEATH_MARGIN = 0.5
+const DEATH_MARGIN = 1
+/** Bundan azını götüren crystal'dan kaçılmaz (can). */
+const THREAT = 3
+/** Kendi totemini harcayacaksa rakibin öleceği kesin olmalı. */
+const KILL_MARGIN = 2
 
 /** Yapılabilecek işler ve patlayana dek gereken tık sayısı. */
 const CLICKS = { break: 1, melee: 1, blow: 1, crystal: 2, charge: 2, base: 3, anchor: 3, douse: 3 }
@@ -32,15 +38,15 @@ class Tactics {
     this.myHealth = me.health
     this.foeHealth = foe.health
     this.foeImmune = foe.immune(ping)
-    this.iAmImmune = me.immune(ping)
+    // kendi hesabında yanılırsa ölür: bekleme süresinin sonuna güvenmez
+    this.iAmImmune = me.immune(ping + 100)
     // rakip ekranda göründüğü yerde değil, tık sunucuya varınca olacağı yerde patlamaya yakalanır
     this.now = foe.ahead(view, Math.round(ping / 50))
     this.ahead = foe.ahead(view, Math.round(ping / 50) + skill.lead)
     this.candidates = []
     this.holding = false
-    /** Botu en çok tehdit eden crystal ve götüreceği can. */
-    this.danger = null
-    this.dangerLoss = 0
+    /** Patlarsa botun canını ciddi götürecek crystal'lar: [{ center, lethal }] */
+    this.threats = []
     this.#crystals()
   }
 
@@ -71,22 +77,19 @@ class Tactics {
   #crystals () {
     for (const { entity, center, box, ready } of this.crystals) {
       const cost = this.#lossOf(this.me, this.mine, this.me.position, this.me.box, center, CRYSTAL, this.iAmImmune)
-      if (cost > this.dangerLoss) {
-        this.dangerLoss = cost
-        this.danger = center
-      }
+      if (cost > THREAT) this.threats.push({ center, lethal: cost >= this.myHealth - DEATH_MARGIN })
       if (!ready || distanceToBox(this.clicker.eye, box) >= ENTITY_RANGE) continue
       const raw = this.#rawOn(this.now.feet, this.now.box, center, CRYSTAL)
-      const gain = this.fighters.loss(this.foe, this.his, raw, this.foeImmune)
+      const gain = this.#gain(raw, this.foeImmune)
       if (this.skill.dtap && this.foeImmune && gain < this.foeHealth) {
-        const full = this.fighters.loss(this.foe, this.his, raw, false)
+        const full = this.#gain(raw, false)
         if (full > 2 && gain < full * 0.75) {
           // hasar bekleme süresi bitince tam vurur; crystal'ı elde tut
           this.holding = true
           continue
         }
       }
-      this.#add({ kind: 'break', entity, box, exact: true }, gain, cost)
+      this.#add({ kind: 'break', entity, box, exact: true }, gain, cost + (cost > 0 ? this.#throwCost(center) : 0))
     }
   }
 
@@ -123,10 +126,10 @@ class Tactics {
   /** @param pretend patlama anında blokta duracak olan */
   #blast (kind, x, y, z, center, radius, pretend) {
     const open = rawDamage(center, radius, this.ahead.feet, 1)
-    if (this.fighters.loss(this.foe, this.his, open, false) < 1.5) return
+    if (this.#gain(open, false) < 1.5) return
     const now = kind === 'blow'
     // ışın hesabı pahalı: aday önce en iyi ihtimaldeki puanıyla (rakip açıkta, bana zarar yok) sıraya girer
-    this.#add({ kind, x, y, z, center, radius, pretend, exact: false }, this.fighters.loss(this.foe, this.his, open, now && this.foeImmune), 0)
+    this.#add({ kind, x, y, z, center, radius, pretend, exact: false }, this.#gain(open, now && this.foeImmune), 0)
   }
 
   /** Önce rakibin, aday hâlâ öndeyse kendimin gördüğü patlama oranını hesaplayıp adayı yeni puanıyla sıraya geri koyar. */
@@ -136,12 +139,12 @@ class Tactics {
     this.view.pretend(x, y, z, pretend, () => {
       if (candidate.gain === undefined) {
         const { feet, box } = now ? this.now : this.ahead
-        candidate.gain = this.fighters.loss(this.foe, this.his, this.#rawOn(feet, box, center, radius), now && this.foeImmune)
+        candidate.gain = this.#gain(this.#rawOn(feet, box, center, radius), now && this.foeImmune)
         if (candidate.gain >= MIN_SCORE) this.#add(candidate, candidate.gain, 0)
       } else {
         candidate.exact = true
         const cost = this.#lossOf(this.me, this.mine, this.me.position, this.me.box, center, radius, now && this.iAmImmune)
-        this.#add(candidate, candidate.gain, cost)
+        this.#add(candidate, candidate.gain, cost + (cost > 0 ? this.#throwCost(center) : 0))
       }
     })
   }
@@ -169,11 +172,34 @@ class Tactics {
     return candidates.splice(top, 1)[0]
   }
 
-  /** Rakibin kaybı eksi kendi kaybım; ölüm ve totem ayrıca tartılır. */
+  /** Rakibin kaybı eksi kendi kaybım. Kendi totemini ancak rakibi gerçekten öldürecekse harcar. */
   #value (gain, cost) {
-    const value = Math.min(gain, this.foeHealth) + (gain >= this.foeHealth ? 8 : 0)
-    if (cost < this.myHealth - DEATH_MARGIN) return value - this.skill.selfWeight * cost
-    return this.protected ? value - this.skill.selfWeight * (this.myHealth + 12) : -Infinity
+    const lethal = gain >= this.foeHealth
+    const kill = lethal && !this.foe.hasTotem
+    const value = Math.min(gain, this.foeHealth) + (kill ? 10 : lethal ? 6 : 0)
+    // canı azaldıkça kaybedeceği her can daha değerli
+    if (cost < this.myHealth - DEATH_MARGIN) return value - this.skill.selfWeight * cost * (1 + cost / this.myHealth)
+    return this.protected && kill && gain > this.foeHealth + KILL_MARGIN ? value - this.skill.selfWeight * (this.myHealth + 12) : -Infinity
+  }
+
+  /** Rakibin kaybı, şimdiye dek hesabın ne kadar tuttuğuna göre. */
+  #gain (raw, immune) {
+    return this.fighters.loss(this.foe, this.his, raw, immune) * this.foe.trust
+  }
+
+  /** Patlama botu lava ya da uçuruma savurur mu. */
+  #throwCost (center) {
+    const { x, y, z } = this.me.position
+    const length = Math.hypot(x - center.x, z - center.z) || 1
+    for (let step = 1; step <= 4; step++) {
+      const [cx, cz] = [x + (x - center.x) / length * step, z + (z - center.z) / length * step].map(Math.floor)
+      for (let drop = 0; ; drop++) {
+        const cy = Math.floor(y + 0.01) - drop
+        if (this.view.has(cx, cy, cz, LAVA) || drop > 8) return FALL_COST
+        if (!Number.isNaN(this.view.top(cx, cy, cz))) break
+      }
+    }
+    return 0
   }
 
   #lossOf (fighter, defence, feet, box, center, radius, immune) {

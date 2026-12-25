@@ -1,5 +1,5 @@
 'use strict'
-const { distance, bodyBox, moved } = require('./geometry')
+const { distance, bodyBox, moved, clamp } = require('./geometry')
 const { CRYSTAL, exposure, rawDamage, damageAfterArmor, scaled } = require('./explosions')
 
 /** Hasar aldıktan sonra bu süre içinde yalnız öncekini aşan hasar işler (ms). */
@@ -10,6 +10,10 @@ const SWORD_DAMAGE = 11
 const RESISTANCE_COLOR = 0x9146F0
 const RESISTANCE = 10
 const CROUCHING = 5
+/** Bu kadar süre (ms) kolunu sallamayan rakip tehdit sayılmaz. */
+const IDLE = 3000
+/** Ölmeyen hedefte de crystal bütünüyle bırakılmasın. */
+const LEAST_TRUST = 0.5
 
 const META = { flags: 8, health: 9, particles: 10, absorption: 17, pose: 6 }
 const EXPLOSIONS = new Set(['explosion', 'player_explosion', 'bad_respawn_point'])
@@ -31,6 +35,12 @@ class Fighter {
     this.hurtAt = -Infinity
     /** Bekleme süresini başlatan hasar (zırhtan önce); ancak bunu aşan kısım işler. */
     this.lastHurt = 0
+    /** Hesaplanan hasarın gerçekte işleyen oranı: görünmeyen direnci (iksir seviyesi, eklenti) ele verir. */
+    this.trust = 1
+    this.doubt = null
+    this.healthBefore = 20
+    /** Son kol sallayışı: vurdu, blok ya da crystal koydu. */
+    this.actedAt = -Infinity
   }
 
   get position () {
@@ -48,6 +58,11 @@ class Fighter {
 
   get box () {
     return bodyBox(this.position, 0.6, this.height)
+  }
+
+  /** Bir süredir hiçbir şey yapmıyor: dövüşmüyor ya da dalgın. */
+  get idle () {
+    return performance.now() - this.actedAt > IDLE
   }
 
   get hasTotem () {
@@ -69,6 +84,7 @@ class Fighter {
     const to = this.trail.at(-1)
     const ticks = Math.max(to.tick - from.tick, 1)
     this.velocity = { x: (to.x - from.x) / ticks, y: (to.y - from.y) / ticks, z: (to.z - from.z) / ticks }
+    this.#learn(tick)
   }
 
   /** Bu kadar tick sonra olması beklenen yer; duvara giriyorsa şimdiki yeri. */
@@ -87,6 +103,24 @@ class Fighter {
     const box = moved(this.box, at.x - x, at.y - y, at.z - z)
     const inside = [box[0] + 0.01, box[1] + 0.01, box[2] + 0.01, box[3] - 0.01, box[4] - 0.01, box[5] - 0.01]
     return view.free(inside) ? { feet: at, box } : { feet: { x, y, z }, box: this.box }
+  }
+
+  /** Patlamadan beklenen kaybı, sonraki birkaç tick'te görülen en düşük canla karşılaştırır. */
+  #learn (tick) {
+    if (this.doubt) {
+      this.doubt.least = Math.min(this.doubt.least, this.health)
+      if (tick >= this.doubt.until) {
+        const real = (this.doubt.before - this.doubt.least) / this.doubt.expected
+        this.trust = (this.trust + clamp(real, LEAST_TRUST, 1)) / 2
+        this.doubt = null
+      }
+    }
+    this.healthBefore = this.health
+  }
+
+  /** Bu patlama can + absorption'dan şu kadar götürmeliydi. */
+  expect (loss, tick) {
+    if (loss > 3 && !this.doubt) this.doubt = { expected: Math.min(loss, this.healthBefore), before: this.healthBefore, least: Infinity, until: tick + 4 }
   }
 
   /** @param delay vuruşun sunucuya varmasına kalan süre (ms) */
@@ -121,6 +155,10 @@ class Fighters {
       fighter.lastHurt = type === 'player_attack' ? SWORD_DAMAGE : 1
       fighter.exploded = EXPLOSIONS.has(type)
     })
+    client.on('animation', ({ entityId }) => {
+      const fighter = this.known.get(entityId)
+      if (fighter) fighter.actedAt = performance.now()
+    })
     client.on('explosion', ({ center, radius }) => this.blasts.push({ center, radius: radius ?? CRYSTAL }))
     // Mineflayer oyuncuların yerde olup olmadığını saklamıyor
     for (const name of ['rel_entity_move', 'entity_move_look', 'entity_look', 'sync_entity_position']) {
@@ -144,14 +182,14 @@ class Fighters {
   /** Geçen tick'ten beri gelen patlamaların kime ne kadar vurduğunu işler. */
   tick (view, tick) {
     for (const fighter of this.known.values()) {
-      fighter.track(tick)
       for (const { center, radius } of this.blasts) {
-        const raw = scaled(rawDamage(center, radius, fighter.position, exposure(view, center, fighter.box)), this.difficulty)
-        if (fighter.immune(0)) {
-          fighter.lastHurt = fighter.exploded ? raw : Math.max(fighter.lastHurt, raw)
-          fighter.exploded = false
-        }
+        if (!fighter.immune(0)) continue
+        const raw = rawDamage(center, radius, fighter.position, exposure(view, center, fighter.box))
+        if (fighter.exploded) fighter.expect(this.loss(fighter, this.defence(fighter), raw, false), tick)
+        fighter.lastHurt = fighter.exploded ? scaled(raw, this.difficulty) : Math.max(fighter.lastHurt, scaled(raw, this.difficulty))
+        fighter.exploded = false
       }
+      fighter.track(tick)
     }
     this.blasts.length = 0
   }

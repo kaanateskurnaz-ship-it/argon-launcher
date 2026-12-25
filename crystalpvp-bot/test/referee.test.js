@@ -1,4 +1,5 @@
 'use strict'
+// AĞIRLIK 7
 const { test, after } = require('node:test')
 const assert = require('node:assert/strict')
 const { Vec3 } = require('vec3')

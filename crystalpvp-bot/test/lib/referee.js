@@ -303,7 +303,9 @@ class Referee {
 
   #trackIdle () {
     const { idleFrom, sent } = this
-    const moved = !sent || idleFrom.x === undefined || Math.hypot(sent.x - idleFrom.x, sent.y - idleFrom.y, sent.z - idleFrom.z) > 1
+    // yemek yerken yerinde durmak donma değildir
+    const busy = this.eating !== null && this.tick - this.eating < EAT_TICKS
+    const moved = busy || !sent || idleFrom.x === undefined || Math.hypot(sent.x - idleFrom.x, sent.y - idleFrom.y, sent.z - idleFrom.z) > 1
     if (moved || this.clicks !== idleFrom.clicks) this.idleFrom = { tick: this.tick, clicks: this.clicks, ...(sent && at(sent)) }
     else this.longestIdle = Math.max(this.longestIdle, this.tick - idleFrom.tick)
   }

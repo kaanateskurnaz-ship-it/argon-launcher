@@ -24,6 +24,8 @@ class Mover {
     this.view = view
     this.hands = hands
     this.path = []
+    /** Son aramada rakibe daha yakın bir yer bulunamadı (arada lav, uçurum, duvar var). */
+    this.unreachable = false
     this.strafeSign = 1
     this.strafeTicks = 0
     this.stuckTicks = 0
@@ -112,11 +114,12 @@ class Mover {
   /** Yapacak daha iyi bir işi var: yolu aklında tut ama yeni yol arama. */
   busy () {
     this.idleTicks = 0
+    this.unreachable = false
   }
 
   /** Saldırdı, kaçıyor ya da yiyor: yola gerek kalmadı. */
   forget () {
-    this.idleTicks = 0
+    this.busy()
     this.path.length = 0
   }
 
@@ -145,13 +148,18 @@ class Mover {
    */
   approach (foe, options, pitch) {
     const feet = this.#feet
-    const due = --this.pathTimer <= 0
+    // başka katta duran ya da önü kapanan bot düz yürüyerek varamaz, beklemeden yol arasın
+    const urgent = this.path.length === 0 && this.idleTicks > 3 && (Math.abs(foe.y - feet.y) > JUMP || this.stuckTicks > 3)
+    const due = --this.pathTimer <= (urgent ? PATIENCE - 4 : 0)
     if (++this.idleTicks === 1) {
       this.#waitFrom(feet)
     } else if (due && this.#standing) {
       const way = distance(foe, feet) || 1
       const closed = ((feet.x - this.pathFrom.x) * (foe.x - feet.x) + (feet.y - this.pathFrom.y) * (foe.y - feet.y) + (feet.z - this.pathFrom.z) * (foe.z - feet.z)) / way
-      if (closed <= 1.5 || this.path.length) this.path = PathFinder.find(this.view, feet, foe, options)
+      if (closed <= 1.5 || this.path.length) {
+        this.path = PathFinder.find(this.view, feet, foe, options)
+        this.unreachable = this.path.length === 0
+      }
       this.#waitFrom(feet)
     }
     const next = this.path[0]
@@ -180,9 +188,9 @@ class Mover {
   /**
    * @param focus uzaklığı ayarlanacak nokta (rakip)
    * @param ideal korunmak istenen yatay uzaklık
-   * @param danger uzak durulacak nokta (tehditkâr crystal) ya da null
+   * @param threats uzak durulacak crystal'lar: [{ center, lethal }]
    */
-  around (focus, ideal, danger) {
+  around (focus, ideal, threats = []) {
     if (--this.strafeTicks <= 0) {
       this.strafeTicks = 12 + Math.floor(Math.random() * 24)
       this.strafeSign = Math.random() < 0.5 ? 1 : -1
@@ -196,7 +204,8 @@ class Mover {
       const at = { x: feet.x + dir.x * reach, y: feet.y, z: feet.z + dir.z * reach }
       const error = Math.abs(flatDistance(focus, at) - ideal)
       const strafe = error < 1.5 ? 0.35 * (dir.x * side.x + dir.z * side.z) : 0
-      return strafe - error - (danger ? Math.max(6 - distance(danger, at), 0) * 0.6 : 0)
+      const risk = threats.reduce((sum, { center, lethal }) => sum + Math.max(6 - distance(center, at), 0) * (lethal ? 1.2 : 0.6), 0)
+      return strafe - error - risk
     }
     let best = null
     let bestScore = score(STILL, 0)
@@ -218,7 +227,9 @@ class Mover {
     this.stuckTicks = still ? this.stuckTicks + 1 : 0
     if (this.stuckTicks > 15) this.strafeTicks = 0
     const { entity } = this.bot
-    this.#press(best.dir, best.rise === 1 || entity.isInWater || (entity.isCollidedHorizontally && entity.onGround) || this.stuckTicks > 8)
+    // koşarken zıplamak daha hızlıdır; uzaktan böyle yaklaşılır
+    const hop = entity.onGround && !this.hands.eating && ideal < flatDistance(focus, feet) - 4 && best.dir.x * ahead.x + best.dir.z * ahead.z > 0.9
+    this.#press(best.dir, best.rise === 1 || hop || entity.isInWater || (entity.isCollidedHorizontally && entity.onGround) || this.stuckTicks > 8)
   }
 
   /** -1: gidilemez, 0: düz, 1: bir blok zıplamak gerekir. */

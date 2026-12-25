@@ -1,5 +1,5 @@
 'use strict'
-// AĞIRLIK 9
+// AĞIRLIK 15
 const { describe, after } = require('node:test')
 const assert = require('node:assert/strict')
 const { closeSession, sleep, until } = require('./lib/session')
@@ -27,12 +27,21 @@ async function reaches (scene, seconds, what) {
   assert.equal(events.death, 0, 'yolda öldü')
 }
 
-/** Botun bir sıvıya değdiği tick sayısı. */
-function wetTicks ({ crystal }, liquid) {
-  const seen = { ticks: 0 }
-  crystal.bot.on('physicsTick', () => {
-    const at = crystal.bot.entity.position
-    if (crystal.bot.blockAt(at)?.name === liquid || crystal.bot.blockAt(at.offset(0, 0.4, 0))?.name === liquid) seen.ticks++
+/** Botun sıvıda geçirdiği tick'ler. walkedIn: patlama savurmadan, kendi adımıyla kaç kez girdi. */
+function watchLiquid ({ crystal: { bot } }, liquid) {
+  const seen = { ticks: 0, stay: 0, longest: 0, walkedIn: 0 }
+  let thrown = false
+  bot._client.on('explosion', ({ playerKnockback }) => { if (playerKnockback) thrown = true })
+  bot.on('physicsTick', () => {
+    const at = bot.entity.position
+    if ([at, at.offset(0, 0.4, 0)].some(pos => bot.blockAt(pos)?.name === liquid)) {
+      if (seen.stay === 0 && !thrown) seen.walkedIn++
+      seen.ticks++
+      seen.longest = Math.max(seen.longest, ++seen.stay)
+    } else if (bot.entity.onGround) {
+      seen.stay = 0
+      thrown = false
+    }
   })
   return seen
 }
@@ -97,13 +106,14 @@ describe('arazi', { concurrency: true }, () => {
     assert.equal(events.pop, 0, 'lavda totem harcadı')
   })
 
-  scenario('araya giren lavın içine yürümez', {
+  scenario('araya giren lavın içine yürümez ama karşıya geçer', {
     botAt: [0.5, 0, 9.5], floor: 'obsidian', dummyKit: immortal, build: arena => arena.fill(-20, -1, 3, 20, -1, 6, 'lava')
   }, async scene => {
-    const lava = wetTicks(scene, 'lava')
-    scene.crystal.fight(scene.names.dummy)
-    await sleep(12_000)
-    assert.equal(lava.ticks, 0, `lava girdi (${lava.ticks} tick)`)
+    const lava = watchLiquid(scene, 'lava')
+    await reaches(scene, 20, 'lavın karşısına geçmedi')
+    await sleep(5000)
+    assert.equal(lava.walkedIn, 0, 'lava kendi adımıyla girdi')
+    assert.ok(lava.longest <= 100, `patlama lava savurdu, ${lava.longest} tick çıkamadı`)
     assert.equal(scene.events.death, 0)
   })
 
